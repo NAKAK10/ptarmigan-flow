@@ -773,21 +773,3 @@ def test_running_app_version_reads_bundle_plist(tmp_path: Path) -> None:
 )
 def test_classify_check_result(result: UpdateCheckResult, outcome: str) -> None:
     assert app_updater.classify_check_result(result) == outcome
-
-
-def test_prepare_attempts_cap_verification_failures_per_version() -> None:
-    attempts = app_updater.PrepareAttempts(max_verification_failures=2)
-
-    assert attempts.record_verification_failure("0.3.22") == 1
-    assert not attempts.exhausted("0.3.22")
-    assert attempts.record_verification_failure("0.3.22") == 2
-    assert attempts.exhausted("0.3.22")
-    # A newer release starts over.
-    assert not attempts.exhausted("0.3.23")
-    assert attempts.record_verification_failure("0.3.23") == 1
-    assert not attempts.exhausted("0.3.22")
-
-    attempts.reset()
-
-    assert attempts.verification_failures == 0
-    assert not attempts.exhausted("0.3.23")

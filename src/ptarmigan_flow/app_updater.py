@@ -51,10 +51,8 @@ CHECK_OUTCOME_PREPARE = "prepare"
 CHECK_OUTCOME_RETRY = "retry"
 CHECK_OUTCOME_BLOCKED = "blocked"
 
-# One GitHub API call after a transient failure; never a repeating poll (#29).
+# Back off after each transient release check or staging failure.
 UPDATE_RECHECK_DELAY_SECONDS = 300.0
-# Each attempt downloads the whole app, so stop after this many bad downloads.
-MAX_VERIFICATION_FAILURES = 3
 
 _RELEASE_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 
@@ -138,32 +136,6 @@ class PreparedUpdate:
     new_app: Path
     work_dir: Path
     version: str
-
-
-@dataclass
-class PrepareAttempts:
-    """Count verification failures per release so a bad asset is not re-downloaded forever."""
-
-    max_verification_failures: int = MAX_VERIFICATION_FAILURES
-    version: str | None = None
-    verification_failures: int = 0
-
-    def record_verification_failure(self, version: str) -> int:
-        if version != self.version:
-            self.version = version
-            self.verification_failures = 0
-        self.verification_failures += 1
-        return self.verification_failures
-
-    def exhausted(self, version: str) -> bool:
-        return (
-            version == self.version
-            and self.verification_failures >= self.max_verification_failures
-        )
-
-    def reset(self) -> None:
-        self.version = None
-        self.verification_failures = 0
 
 
 # --- versions -----------------------------------------------------------------

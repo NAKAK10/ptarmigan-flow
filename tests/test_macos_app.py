@@ -1231,6 +1231,9 @@ def test_macos_app_shutdown_runs_plain_cleanup_steps() -> None:
 
     assert terminate_lines == [
         "self._memory_terminated = True",
+        "self._update_terminated = True",
+        "self._cancel_startup_update_check()",
+        "self._cancel_update_recheck()",
         "self._stop_daemon_status_timer()",
         "self._stop_permission_timer()",
         "self._terminate_model_download_process()",
@@ -1597,20 +1600,24 @@ def _update_result(
     blocker: str | None = None,
     available: bool = True,
     error: str | None = None,
+    asset_url: str = "https://x/a.zip",
 ) -> macos_app.app_updater.UpdateCheckResult:
     updater = macos_app.app_updater
+    assets = ()
+    if blocker != updater.INSTALL_BLOCK_NO_ASSET:
+        assets = (updater.ReleaseAsset("PtarmiganFlow-macos-arm64.zip", asset_url, 1),)
     release = updater.ReleaseInfo(
         tag="v0.3.22",
         version="0.3.22",
         html_url="https://github.com/NAKAK10/ptarmigan-flow/releases/tag/v0.3.22",
-        assets=(updater.ReleaseAsset("PtarmiganFlow-macos-arm64.zip", "https://x/a.zip", 1),),
+        assets=assets,
     )
     if error is not None:
         return updater.UpdateCheckResult(current_version=current, error=error)
     return updater.UpdateCheckResult(
         current_version=current,
         release=release,
-        asset=release.assets[0],
+        asset=assets[0] if assets else None,
         update_available=available,
         install_blocker=blocker,
     )
@@ -2304,56 +2311,238 @@ def test_check_error_keeps_known_version_preparing_and_success_cancels_recheck(
     assert opened == []
 
 
-def test_download_failure_retries_later_without_counting_toward_cap(monkeypatch) -> None:
-    captured, controller, alerts, _choices, opened, _launched = _auto_update_controller(monkeypatch)
-    _record_threads(monkeypatch)
-    controller.applyUpdateCheckResult_({"manual": False, "result": _update_result()})
-
-    controller.applyUpdateEvent_(
-        {"kind": "failed", "error": "download failed: offline", "verification": False}
+def test_missing_asset_and_api_failure_repeat_until_staging_can_start(monkeypatch) -> None:
+    captured, controller, alerts, _choices, opened, launched = _auto_update_controller(
+        monkeypatch, "en"
+    )
+    updater = macos_app.app_updater
+    threads = _record_threads(monkeypatch)
+    no_asset = _update_result(blocker=updater.INSTALL_BLOCK_NO_ASSET)
+    installable = _update_result()
+    results = iter((no_asset, _update_result(error="offline"), no_asset, installable))
+    monkeypatch.setattr(updater, "check_for_update", lambda *_args, **_kwargs: next(results))
+    controller.performSelectorOnMainThread_withObject_waitUntilDone_ = (
+        lambda _selector, payload, _wait: controller.applyUpdateCheckResult_(payload)
     )
 
-    assert controller._update_prepare_in_progress is False
-    assert controller._update_attempts.verification_failures == 0
-    assert len(_recheck_timers(captured)) == 1
-    assert controller.update_available_menu_item.title == "v0.3.22 を準備中…"
+    controller._schedule_startup_update_check()
+    controller.startupUpdateCheck_(captured["timers"][-1])
+
+    for attempt in range(3):
+        assert len(threads) == attempt + 1
+        assert threads[attempt].target == controller._check_updates_in_background
+        threads[attempt].target(*threads[attempt].args)
+        assert controller.update_available_menu_item.title == "Preparing v0.3.22…"
+        assert controller.update_available_menu_item.action is None
+        assert len(_recheck_timers(captured)) == attempt + 1
+        timer = _recheck_timers(captured)[-1]
+        assert timer.interval == updater.UPDATE_RECHECK_DELAY_SECONDS == 300
+        assert timer.repeats is False
+        controller.updateRecheck_(timer)
+        controller.updateRecheck_(timer)
+
+    assert len(threads) == 4
+    threads[-1].target(*threads[-1].args)
+    assert len(threads) == 5
+    assert threads[-1].target == controller._prepare_update_in_background
+    assert threads[-1].args == (installable, _BUNDLE)
+    assert threads[-1].daemon is True
+    assert controller._update_recheck_timer is None
+    assert len(_recheck_timers(captured)) == 3
     assert alerts == []
     assert opened == []
+    assert launched == []
 
 
-def test_verification_failures_are_capped_then_menu_offers_release_page(monkeypatch) -> None:
-    captured, controller, alerts, _choices, opened, _launched = _auto_update_controller(monkeypatch)
+def test_staging_rechecks_release_after_download_and_verification_failures(
+    monkeypatch, tmp_path
+) -> None:
+    captured, controller, alerts, _choices, opened, launched = _auto_update_controller(
+        monkeypatch, "en"
+    )
+    updater = macos_app.app_updater
+    threads = _record_threads(monkeypatch)
+    initial = _update_result()
+    refreshed = tuple(
+        _update_result(asset_url=f"https://x/replacement-{attempt}.zip")
+        for attempt in range(1, 5)
+    )
+    latest = _update_result(asset_url="https://x/verified.zip")
+    rechecks = (_update_result(error="offline"), *refreshed, latest)
+    results = iter(rechecks)
+    prepared = _prepared(tmp_path)
+
+    def fake_prepare(check_result, bundle, **_kwargs):
+        assert bundle == _BUNDLE
+        if check_result is initial:
+            raise updater.UpdateError("download failed: asset no longer available")
+        if check_result in refreshed:
+            raise updater.VerificationError("verification failed: invalid signature")
+        assert check_result is latest
+        return prepared
+
+    monkeypatch.setattr(updater, "prepare_update", fake_prepare)
+    monkeypatch.setattr(updater, "check_for_update", lambda *_args, **_kwargs: next(results))
+    callbacks = {
+        "applyUpdateCheckResult:": controller.applyUpdateCheckResult_,
+        "applyUpdateEvent:": controller.applyUpdateEvent_,
+    }
+    controller.performSelectorOnMainThread_withObject_waitUntilDone_ = (
+        lambda selector, payload, _wait: callbacks[selector](payload)
+    )
+    controller.applyUpdateCheckResult_({"manual": False, "result": initial})
+    assert len(threads) == 1
+    assert threads[0].target == controller._prepare_update_in_background
+    threads[0].target(*threads[0].args)
+
+    for attempt, checked_result in enumerate(rechecks, start=1):
+        assert controller._update_prepare_in_progress is False
+        assert controller._update_prepared is None
+        assert controller.update_available_menu_item.title == "Preparing v0.3.22…"
+        assert controller.update_available_menu_item.action is None
+        controller.installUpdate_(None)
+        assert len(_recheck_timers(captured)) == attempt
+        timer = _recheck_timers(captured)[-1]
+        assert timer.interval == 300
+        assert timer.repeats is False
+        thread_count = len(threads)
+        controller.updateRecheck_(timer)
+        controller.updateRecheck_(timer)
+
+        assert len(threads) == thread_count + 1
+        check = threads[-1]
+        assert check.target == controller._check_updates_in_background
+        assert check.args == (False,)
+        check.target(*check.args)
+        if checked_result.error is not None:
+            assert len(threads) == thread_count + 1
+            continue
+
+        assert len(threads) == thread_count + 2
+        stage = threads[-1]
+        assert stage.target == controller._prepare_update_in_background
+        assert stage.args == (checked_result, _BUNDLE)
+        assert stage.daemon is True
+        assert controller._update_prepare_in_progress is True
+        controller.checkForUpdates_(None)
+        assert len(threads) == thread_count + 2
+        stage.target(*stage.args)
+
+    assert controller._update_prepared is prepared
+    assert controller._update_recheck_timer is None
+    assert len(_recheck_timers(captured)) == len(rechecks)
+    assert controller.update_available_menu_item.title == "Restart to Update to v0.3.22"
+    assert controller.update_available_menu_item.action == "installUpdate:"
+    assert alerts == []
+    assert opened == []
+    assert launched == []
+
+
+@pytest.mark.parametrize(
+    ("bundle", "writable", "blocker"),
+    [
+        (_BUNDLE, False, "not_writable"),
+        (Path("/private/var/AppTranslocation/PtarmiganFlow.app"), True, "translocated"),
+        (None, True, "no_bundle"),
+        (_BUNDLE, True, None),
+    ],
+)
+def test_recheck_after_failed_staging_stops_when_current_or_blocked(
+    monkeypatch, bundle, writable, blocker
+) -> None:
+    captured, controller, alerts, choices, opened, launched = _auto_update_controller(
+        monkeypatch, "en"
+    )
+    updater = macos_app.app_updater
     threads = _record_threads(monkeypatch)
     result = _update_result()
-    cap = macos_app.app_updater.MAX_VERIFICATION_FAILURES
-
-    for attempt in range(cap):
-        controller._update_recheck_timer = None
-        controller.applyUpdateCheckResult_({"manual": False, "result": result})
-        assert len(threads) == attempt + 1
-        controller.applyUpdateEvent_(
-            {"kind": "failed", "error": "verification failed: x", "verification": True}
-        )
-
-    assert len(_recheck_timers(captured)) == cap - 1
-    assert controller._update_recheck_timer is None
-    assert controller.update_available_menu_item.title == (
-        "v0.3.22: 自動更新できません（リリースページ）"
+    controller.applyUpdateCheckResult_({"manual": False, "result": result})
+    assert len(threads) == 1
+    controller.applyUpdateEvent_({"kind": "failed", "error": "offline"})
+    timer = _recheck_timers(captured)[0]
+    controller._current_app_bundle = lambda: bundle
+    monkeypatch.setattr(updater, "bundle_location_is_writable", lambda _bundle: writable)
+    monkeypatch.setattr(updater, "running_app_version", lambda _bundle: result.current_version)
+    latest_release = result.release
+    if blocker is None:
+        latest_release = updater.ReleaseInfo("v0.3.21", "0.3.21", updater.RELEASES_PAGE_URL)
+    check_for_update = updater.check_for_update
+    monkeypatch.setattr(
+        updater,
+        "check_for_update",
+        lambda *args, **kwargs: check_for_update(
+            *args, arch="arm64", fetch=lambda: latest_release, **kwargs
+        ),
     )
+    controller.performSelectorOnMainThread_withObject_waitUntilDone_ = (
+        lambda _selector, payload, _wait: controller.applyUpdateCheckResult_(payload)
+    )
+
+    controller.updateRecheck_(timer)
+    assert len(threads) == 2
+    check = threads[-1]
+    assert check.target == controller._check_updates_in_background
+    check.target(*check.args)
+
+    assert len(threads) == 2
+    assert len(_recheck_timers(captured)) == 1
+    assert controller._update_recheck_timer is None
+    assert alerts == []
+    assert opened == []
+    assert launched == []
+    if blocker is None:
+        assert controller._update_result is None
+        assert controller.update_available_menu_item.hidden is True
+        return
+
+    assert controller._update_result.install_blocker == blocker
     assert controller.update_available_menu_item.action == "installUpdate:"
 
-    # Further automatic checks do not download the release again.
-    controller.applyUpdateCheckResult_({"manual": False, "result": result})
-    assert len(threads) == cap
-    assert alerts == []
-
+    choices.append(0)
     controller.installUpdate_(None)
 
+    assert alerts[0][2] == ["Release Notes", "Later"]
     assert opened == [result.release_page_url]
 
-    # An explicit manual check tries again.
-    controller.applyUpdateCheckResult_({"manual": True, "result": result})
-    assert len(threads) == cap + 1
+
+@pytest.mark.parametrize("timer_kind", ["startup", "recheck"])
+def test_update_timers_and_late_results_are_ignored_after_shutdown(
+    monkeypatch, tmp_path, timer_kind
+) -> None:
+    captured, controller, alerts, _choices, opened, launched = _auto_update_controller(
+        monkeypatch, "en"
+    )
+    threads = _record_threads(monkeypatch)
+    controller._schedule_startup_update_check()
+    startup_timer = captured["timers"][-1]
+    if timer_kind == "startup":
+        timer = startup_timer
+        callback = controller.startupUpdateCheck_
+    else:
+        controller.startupUpdateCheck_(startup_timer)
+        controller.applyUpdateCheckResult_({"manual": False, "result": _update_result(error="x")})
+        timer = _recheck_timers(captured)[0]
+        callback = controller.updateRecheck_
+    thread_count = len(threads)
+
+    controller.applicationWillTerminate_(None)
+
+    assert timer.invalidated is True
+    assert controller._update_startup_timer is None
+    assert controller._update_recheck_timer is None
+    callback(timer)
+    controller.applyUpdateCheckResult_({"manual": True, "result": _update_result()})
+    controller.applyUpdateEvent_({"kind": "failed", "error": "offline"})
+    prepared = _prepared(tmp_path)
+    controller.applyUpdateEvent_({"kind": "prepared", "prepared": prepared})
+
+    assert len(threads) == thread_count
+    assert controller._update_recheck_timer is None
+    assert controller._update_prepared is None
+    assert not prepared.work_dir.exists()
+    assert alerts == []
+    assert opened == []
+    assert launched == []
 
 
 def test_permanent_blocker_menu_item_offers_release_page(monkeypatch) -> None:
@@ -2395,16 +2584,17 @@ def test_dev_build_and_blocked_dialogs_only_offer_release_page(monkeypatch) -> N
 
 
 def test_manual_no_asset_check_explains_and_rechecks(monkeypatch) -> None:
-    captured, controller, alerts, _choices, opened, _launched = _auto_update_controller(
+    captured, controller, alerts, choices, opened, _launched = _auto_update_controller(
         monkeypatch, "en"
     )
+    result = _update_result(blocker="no_asset")
+    choices.append(0)
 
-    controller.applyUpdateCheckResult_(
-        {"manual": True, "result": _update_result(blocker="no_asset")}
-    )
+    controller.applyUpdateCheckResult_({"manual": True, "result": result})
 
     assert "isn't ready yet" in alerts[0][1]
-    assert opened == []
+    assert opened == [result.release_page_url]
+    assert controller.update_available_menu_item.action is None
     assert len(_recheck_timers(captured)) == 1
 
 
@@ -2492,7 +2682,7 @@ def test_manual_prepare_failure_shows_reason_and_keeps_app_running(monkeypatch) 
     controller.applyUpdateCheckResult_({"manual": True, "result": _update_result()})
 
     controller.applyUpdateEvent_(
-        {"kind": "failed", "error": "verification failed: x", "verification": True}
+        {"kind": "failed", "error": "verification failed: x"}
     )
 
     assert controller._update_prepare_in_progress is False
