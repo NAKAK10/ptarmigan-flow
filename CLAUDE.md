@@ -2,11 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Role Assignment
-
-- **Claude**: Management role — requirements, design, planning, review.
-- **Codex**: Exploration and implementation — code investigation, changes, and tests.
-
 When a task involves writing code or exploring files, delegate to Codex rather than acting directly.
 
 ## Commands
