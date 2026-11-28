@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import signal
 import subprocess
 import threading
 from pathlib import Path
@@ -16,6 +17,8 @@ from ptarmigan_flow.app_daemon_controller import (
 )
 from ptarmigan_flow.config import AppConfig
 from ptarmigan_flow.presentation.cli import commands as cli_commands
+from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_TOKEN
+from ptarmigan_flow.stt.haas_worker import WORKER_IDLE_ENV
 
 
 class _FakeDaemon:
@@ -407,8 +410,18 @@ def test_in_process_daemon_controller_forwards_llm_override(monkeypatch, tmp_pat
     assert build_calls == [{"use_pynput_listener": False, "llm_enabled_override": True}]
 
 
-@pytest.mark.parametrize("model", ["moonshine:tiny", "haas:sakasegawa/Haas-ja-v1.0-GGUF"])
-def test_cli_run_uses_shared_daemon_builder(model, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("model", "idle_seconds", "handle_sigterm"),
+    [
+        ("moonshine:tiny", "30", False),
+        (HAAS_MODEL_TOKEN, "0", False),
+        (HAAS_MODEL_TOKEN, "30", True),
+    ],
+)
+def test_cli_run_uses_shared_daemon_builder(
+    model, idle_seconds, handle_sigterm, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv(WORKER_IDLE_ENV, idle_seconds)
     config_path = tmp_path / "config.toml"
     config = AppConfig()
     config.stt.model = model
@@ -473,9 +486,26 @@ def test_cli_run_uses_shared_daemon_builder(model, monkeypatch, tmp_path) -> Non
     monkeypatch.setattr(cli_commands, "_stt_model_from_config", lambda _config: config.stt.model)
     monkeypatch.setattr(cli_commands, "build_daemon", fake_build_daemon)
 
-    result = cli_commands.cmd_run(SimpleNamespace(config=str(config_path)))
+    original_sigterm = signal.getsignal(signal.SIGTERM)
 
-    assert result == 0
+    def run_forever():
+        daemon.run_calls += 1
+        handler = signal.getsignal(signal.SIGTERM)
+        if handle_sigterm:
+            assert callable(handler) and handler is not original_sigterm
+            handler(signal.SIGTERM, None)
+        else:
+            assert handler is original_sigterm
+
+    monkeypatch.setattr(daemon, "run_forever", run_forever)
+    args = SimpleNamespace(config=str(config_path))
+    if handle_sigterm:
+        with pytest.raises(SystemExit) as exc:
+            cli_commands.cmd_run(args)
+        assert exc.value.code == 128 + signal.SIGTERM
+    else:
+        assert cli_commands.cmd_run(args) == 0
+    assert signal.getsignal(signal.SIGTERM) is original_sigterm
     assert build_calls == [
         {
             "config": config,

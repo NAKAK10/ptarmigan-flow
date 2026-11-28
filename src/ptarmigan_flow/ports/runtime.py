@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-import time
 from typing import Protocol
 
 import numpy as np
@@ -45,7 +45,7 @@ class AudioInputPort(Protocol):
 
     def start(self) -> None: ...
 
-    def stop(self) -> np.ndarray: ...
+    def stop(self, *, drain_started_at: float | None = None) -> np.ndarray: ...
 
     def snapshot(self) -> np.ndarray: ...
 

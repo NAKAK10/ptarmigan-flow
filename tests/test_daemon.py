@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import sys
 import threading
 import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 sys.modules.setdefault(
     "sounddevice",
     SimpleNamespace(
+        CallbackStop=type("CallbackStop", (Exception,), {}),
         InputStream=object,
         default=SimpleNamespace(device=(None, None)),
         query_devices=lambda: [],
@@ -41,6 +44,7 @@ sys.modules.setdefault(
     ),
 )
 
+import ptarmigan_flow.audio_recorder as audio_recorder_module  # noqa: E402
 import ptarmigan_flow.daemon as daemon_module  # noqa: E402
 from ptarmigan_flow.config import AppConfig  # noqa: E402
 from ptarmigan_flow.ports.runtime import BackendWarmState  # noqa: E402
@@ -77,7 +81,8 @@ class _FakeRecorder:
         self.is_recording = True
         self.stream_active = True
 
-    def stop(self) -> np.ndarray:
+    def stop(self, *, drain_started_at: float | None = None) -> np.ndarray:
+        del drain_started_at
         self.stop_calls += 1
         self.is_recording = False
         self.stream_active = False
@@ -279,13 +284,17 @@ def _build_daemon(
     *,
     config: AppConfig | None = None,
     use_pynput_listener: bool | None = None,
+    post_processor=None,
+    enable_streaming: bool = True,
 ) -> daemon_module.PtarmiganFlowDaemon:
     monkeypatch.setattr(daemon_module, "AudioRecorder", _FakeRecorder)
-    monkeypatch.setattr(
-        daemon_module,
-        "create_runtime_stt_backend",
-        lambda *_args, **_kwargs: _FakeTranscriber(),
-    )
+
+    def create_transcriber(_config, *, post_processor):
+        transcriber = _FakeTranscriber()
+        transcriber.post_processor = post_processor
+        return transcriber
+
+    monkeypatch.setattr(daemon_module, "create_runtime_stt_backend", create_transcriber)
     monkeypatch.setattr(daemon_module, "OutputInjector", _FakeInjector)
     monkeypatch.setattr(daemon_module, "HotkeyMonitor", _FakeHotkeyMonitor)
     monkeypatch.setattr(
@@ -294,7 +303,12 @@ def _build_daemon(
         lambda *_args, **_kwargs: _FakeActivityIndicator(),
     )
     kwargs = {"use_pynput_listener": use_pynput_listener} if use_pynput_listener is not None else {}
-    return daemon_module.PtarmiganFlowDaemon(config or AppConfig(), **kwargs)
+    return daemon_module.PtarmiganFlowDaemon(
+        config or AppConfig(),
+        post_processor=post_processor,
+        enable_streaming=enable_streaming,
+        **kwargs,
+    )
 
 
 def _timeout_error(*, request_kind: str = "transcribe") -> SpeechToTextRequestTimeoutError:
@@ -340,16 +354,18 @@ def test_hotkey_down_respects_cooldown(monkeypatch) -> None:
     config = AppConfig()
     config.audio.release_tail_seconds = 0.0
     daemon = _build_daemon(monkeypatch, config=config)
-    monotonic_values = iter([10.0, 10.1, 10.4])
-    monkeypatch.setattr(daemon_module.time, "monotonic", lambda: next(monotonic_values))
+    clock = SimpleNamespace(now=10.0)
+    monkeypatch.setattr(daemon_module.time, "monotonic", lambda: clock.now)
 
     daemon.recorder.is_recording = True
     daemon._on_hotkey_up()
     assert daemon.recorder.stop_calls == 1
 
+    clock.now = 10.1
     daemon._on_hotkey_down()
     assert daemon.recorder.start_calls == 0
 
+    clock.now = 10.4
     daemon._on_hotkey_down()
     assert daemon.recorder.start_calls == 1
 
@@ -629,11 +645,343 @@ def test_stop_recording_queued_audio_shows_processing_indicator(monkeypatch) -> 
     assert daemon.activity_indicator.show_processing_calls == 1
 
 
+@pytest.mark.parametrize(
+    ("release_tail", "lock_wait", "expected_sleeps"),
+    [
+        (0.25, 0.0, [0.06]),
+        (0.25, 0.03, [0.03]),
+        (0.25, 0.10, []),
+        (0.0, 0.03, [0.03]),
+    ],
+)
+def test_hotkey_release_overlaps_recorder_drain_with_transcriber_lock_wait(
+    monkeypatch,
+    release_tail,
+    lock_wait,
+    expected_sleeps,
+) -> None:
+    config = AppConfig()
+    config.audio.release_tail_seconds = release_tail
+    daemon = _build_daemon(monkeypatch, config=config)
+    recorder = audio_recorder_module.AudioRecorder(16000, 1, "float32", 30)
+    daemon.recorder = recorder
+    clock = SimpleNamespace(now=0.0)
+    tail_frames = np.array([[0.75]], dtype=np.float32)
+    sleeps = []
+    stream_events = []
+
+    def advance(seconds: float) -> None:
+        late_callback_at = release_tail + 0.055
+        if clock.now < late_callback_at <= clock.now + seconds:
+            recorder._callback(tail_frames, 1, None, 0)
+        clock.now += seconds
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        advance(seconds)
+
+    def acquire(*, timeout: float) -> bool:
+        assert clock.now == pytest.approx(release_tail)
+        assert timeout == daemon_module._LIVE_INPUT_STOP_LOCK_TIMEOUT_SECONDS
+        advance(lock_wait)
+        return True
+
+    stream = SimpleNamespace(
+        start=lambda: None,
+        stop=lambda: stream_events.append(("stop", clock.now)),
+        close=lambda: stream_events.append(("close", clock.now)),
+    )
+    monkeypatch.setattr(audio_recorder_module.sd, "InputStream", lambda **_kwargs: stream)
+    monkeypatch.setattr(recorder, "_resolve_input_device", lambda: None)
+    monkeypatch.setattr(
+        audio_recorder_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep),
+    )
+    monkeypatch.setattr(daemon_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(daemon_module.threading, "Timer", _FakeTimer)
+    daemon._live_input_lock = SimpleNamespace(acquire=acquire, release=lambda: None)
+
+    recorder.start()
+    daemon._on_hotkey_up()
+    if release_tail:
+        timer = daemon._pending_stop_timer
+        assert timer is not None and timer.started
+        assert not stream_events
+        advance(timer.interval)
+        timer.fire()
+
+    assert sleeps == pytest.approx(expected_sleeps)
+    assert [event for event, _ in stream_events] == ["stop", "close"]
+    expected_stop_at = release_tail + max(0.06, lock_wait)
+    assert [when for _, when in stream_events] == pytest.approx([expected_stop_at] * 2)
+    np.testing.assert_array_equal(daemon._audio_queue.get_nowait().audio, tail_frames)
+
+
+def _run_one_queued_item(daemon, monkeypatch) -> None:
+    task_done = daemon._audio_queue.task_done
+
+    def finish():
+        task_done()
+        daemon._stop_event.set()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(daemon._audio_queue, "task_done", finish)
+        daemon._worker_loop()
+    daemon._stop_event.clear()
+    assert daemon._audio_queue.unfinished_tasks == 0
+
+
+def _utterance_timing(caplog) -> list[dict[str, str]]:
+    summaries = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("utterance_timing "):
+            assert record.levelno == logging.DEBUG
+            assert record.exc_info is None and record.stack_info is None
+            fields = dict(field.split("=", 1) for field in message.split()[1:])
+            assert re.fullmatch("[0-9a-f]{32}", fields.pop("task_id"))
+            summaries.append(fields)
+    return summaries
+
+
+def test_debug_release_timing_separates_stream_steps_correction_and_output(monkeypatch, caplog):
+    config = AppConfig()
+    config.audio.release_tail_seconds = 0.25
+    clock = SimpleNamespace(now=100.0)
+
+    def correct(text):
+        clock.now += 0.02
+        return text.upper()
+
+    daemon = _build_daemon(
+        monkeypatch, config=config, post_processor=SimpleNamespace(apply=correct)
+    )
+    monkeypatch.setattr(daemon_module.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(daemon_module.threading, "Timer", _FakeTimer)
+    caplog.set_level(logging.DEBUG, logger=daemon_module.__name__)
+    stop = daemon.recorder.stop
+
+    def stop_with_delay(**kwargs):
+        clock.now += 0.06
+        return stop(**kwargs)
+
+    def acquire(*, timeout):
+        stop_timeout = daemon_module._LIVE_INPUT_STOP_LOCK_TIMEOUT_SECONDS
+        clock.now += 0.04 if timeout == stop_timeout else 0.03
+        return True
+
+    def stream(*_args):
+        processor = daemon.transcriber.post_processor
+        clock.now += 0.12
+        yield processor.apply("private")
+        clock.now += 0.08
+        yield processor.apply("private transcript")
+        clock.now += 0.03
+
+    injected = []
+
+    def inject(text):
+        assert _utterance_timing(caplog) == []
+        clock.now += 0.05
+        injected.append(text)
+        return True
+
+    daemon.recorder.stop = stop_with_delay
+    daemon._live_input_lock = SimpleNamespace(acquire=acquire, release=lambda: None)
+    daemon.transcriber.transcribe_stream = stream
+    daemon.injector.inject = inject
+
+    daemon.recorder.start()
+    daemon._on_hotkey_up()
+    clock.now += 0.26
+    daemon._pending_stop_timer.fire()
+    clock.now += 0.10
+    _run_one_queued_item(daemon, monkeypatch)
+
+    assert injected == ["PRIVATE", " TRANSCRIPT"]
+    assert _utterance_timing(caplog) == [
+        {
+            "outcome": "output_completed",
+            "release_to_stop_lock_ms": "260.0",
+            "stop_lock_wait_ms": "40.0",
+            "recorder_stop_ms": "60.0",
+            "release_to_queue_ms": "360.0",
+            "queue_wait_ms": "100.0",
+            "deferred_ms": "-",
+            "worker_lock_wait_ms": "30.0",
+            "stt_ms": "230.0",
+            "release_to_first_result_ms": "610.0",
+            "correction_ms": "40.0",
+            "release_to_stt_done_ms": "860.0",
+            "output_ms": "100.0",
+            "release_to_first_output_done_ms": "680.0",
+            "release_to_output_done_ms": "830.0",
+        }
+    ]
+    assert daemon_module.active_utterance.get() is None
+
+
+def test_debug_release_timing_accumulates_deferred_and_queue_waits(monkeypatch, caplog):
+    config = AppConfig()
+    config.audio.release_tail_seconds = 0
+    daemon = _build_daemon(monkeypatch, config=config, enable_streaming=False)
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(daemon_module.time, "monotonic", lambda: clock.now)
+    caplog.set_level(logging.DEBUG, logger=daemon_module.__name__)
+    acquisitions = iter([(0.35, False), (0, True), (2, False), (0, True), (0.02, True)])
+
+    def acquire(**_kwargs):
+        seconds, acquired = next(acquisitions)
+        clock.now += seconds
+        return acquired
+
+    def transcribe(*_args):
+        clock.now += 0.05
+        return "private transcript"
+
+    def inject(_text):
+        clock.now += 0.06
+        return True
+
+    daemon._live_input_lock = SimpleNamespace(acquire=acquire, release=lambda: None)
+    daemon.transcriber.transcribe = transcribe
+    daemon.injector.inject = inject
+    daemon.recorder.start()
+    daemon._on_hotkey_up()
+    clock.now += 0.30
+    daemon._flush_pending_final_audio_if_ready()
+    clock.now += 0.10
+    _run_one_queued_item(daemon, monkeypatch)
+    assert _utterance_timing(caplog) == []
+    clock.now += 0.40
+    daemon._flush_pending_final_audio_if_ready()
+    clock.now += 0.20
+    _run_one_queued_item(daemon, monkeypatch)
+
+    (summary,) = _utterance_timing(caplog)
+    assert summary["outcome"] == "output_completed"
+    assert summary["stop_lock_wait_ms"] == "350.0"
+    assert summary["release_to_queue_ms"] == "650.0"
+    assert summary["queue_wait_ms"] == "300.0"
+    assert summary["deferred_ms"] == "700.0"
+    assert summary["worker_lock_wait_ms"] == "2020.0"
+    assert summary["stt_ms"] == "50.0"
+    assert summary["release_to_stt_done_ms"] == "3420.0"
+    assert summary["correction_ms"] == "-"
+    assert summary["output_ms"] == "60.0"
+    assert summary["release_to_output_done_ms"] == "3480.0"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "outcome", "stt_ms", "stt_done_ms", "output_ms"),
+    [
+        ("empty_audio", "empty_audio", "-", "-", "-"),
+        ("stop_failed", "recorder_stop_failed", "-", "-", "-"),
+        ("stt_empty", "no_result", "25.0", "25.0", "-"),
+        ("unchanged_prefix", "no_output", "25.0", "25.0", "-"),
+        ("stt_failed", "failed", "25.0", "-", "-"),
+        ("correction_failed", "failed", "25.0", "-", "-"),
+        ("output_skipped", "no_output", "25.0", "25.0", "40.0"),
+        ("output_failed", "failed", "25.0", "25.0", "40.0"),
+    ],
+)
+def test_debug_release_timing_without_completed_output(
+    monkeypatch, caplog, scenario, outcome, stt_ms, stt_done_ms, output_ms
+):
+    config = AppConfig()
+    config.audio.release_tail_seconds = 0
+    clock = SimpleNamespace(now=100.0)
+
+    def correct(_text):
+        clock.now += 0.03
+        raise RuntimeError("private correction prompt")
+
+    daemon = _build_daemon(
+        monkeypatch,
+        config=config,
+        enable_streaming=scenario == "unchanged_prefix",
+        post_processor=SimpleNamespace(apply=correct),
+    )
+    monkeypatch.setattr(daemon_module.time, "monotonic", lambda: clock.now)
+    caplog.set_level(logging.DEBUG, logger=daemon_module.__name__)
+    stop = daemon.recorder.stop
+
+    def stop_capture(**kwargs):
+        audio = stop(**kwargs)
+        if scenario == "stop_failed":
+            raise RuntimeError("/private/audio.wav")
+        return audio[:0] if scenario == "empty_audio" else audio
+
+    def transcribe(*_args):
+        clock.now += 0.025
+        if scenario == "stt_failed":
+            raise RuntimeError("private prompt and API response")
+        if scenario == "correction_failed":
+            return daemon.transcriber.post_processor.apply("private transcript")
+        return "" if scenario == "stt_empty" else "private transcript"
+
+    def inject(text):
+        clock.now += 0.04
+        if scenario == "output_failed":
+            raise RuntimeError(f"private command containing {text}")
+        return False
+
+    daemon.recorder.stop = stop_capture
+    daemon.transcriber.transcribe = transcribe
+    daemon.injector.inject = inject
+    if scenario == "unchanged_prefix":
+        daemon._supports_realtime_input = True
+        daemon._live_emitted_text = "private transcript"
+    daemon.recorder.start()
+    daemon._on_hotkey_up()
+    if not daemon._audio_queue.empty():
+        _run_one_queued_item(daemon, monkeypatch)
+
+    (summary,) = _utterance_timing(caplog)
+    saw_result = scenario in {
+        "unchanged_prefix",
+        "correction_failed",
+        "output_skipped",
+        "output_failed",
+    }
+    assert summary == {
+        "outcome": outcome,
+        "release_to_stop_lock_ms": "0.0",
+        "stop_lock_wait_ms": "0.0",
+        "recorder_stop_ms": "0.0",
+        "release_to_queue_ms": "0.0" if stt_ms != "-" else "-",
+        "queue_wait_ms": "0.0" if stt_ms != "-" else "-",
+        "deferred_ms": "-",
+        "worker_lock_wait_ms": "0.0" if stt_ms != "-" else "-",
+        "stt_ms": stt_ms,
+        "release_to_first_result_ms": "25.0" if saw_result else "-",
+        "correction_ms": "30.0" if scenario == "correction_failed" else "-",
+        "release_to_stt_done_ms": stt_done_ms,
+        "output_ms": output_ms,
+        "release_to_first_output_done_ms": "-",
+        "release_to_output_done_ms": "-",
+    }
+
+
+def test_release_does_not_create_timing_at_info_level(monkeypatch, caplog):
+    config = AppConfig()
+    config.audio.release_tail_seconds = 0
+    daemon = _build_daemon(monkeypatch, config=config)
+    caplog.set_level(logging.INFO, logger=daemon_module.__name__)
+
+    daemon.recorder.start()
+    daemon._on_hotkey_up()
+
+    assert daemon._audio_queue.get_nowait().timing is None
+    assert _utterance_timing(caplog) == []
+
+
 def test_worker_streaming_skips_already_emitted_prefix(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon.transcriber.transcribe_stream = lambda *_args, **_kwargs: iter(["hello"])
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="he",
         )
@@ -685,7 +1033,7 @@ def test_worker_runs_final_transcription_after_keydown_warmup(monkeypatch) -> No
 def test_worker_waits_for_live_input_lock_before_transcribing(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="",
         )
@@ -710,7 +1058,7 @@ def test_indicator_stays_visible_until_inject_finishes(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon.transcriber.transcribe_stream = lambda *_args, **_kwargs: iter(["hello"])
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="",
         )
@@ -743,7 +1091,7 @@ def test_recover_missed_hotkey_release_stops_recording(monkeypatch) -> None:
     daemon.recorder.is_recording = True
     daemon.hotkey.pressed = False
 
-    monotonic_values = iter([1.0, 1.4, 1.41])
+    monotonic_values = iter([1.0, 1.4, 1.4, 1.41])
     monkeypatch.setattr(daemon_module.time, "monotonic", lambda: next(monotonic_values))
 
     daemon._recover_missed_hotkey_release_if_needed()
@@ -896,7 +1244,7 @@ def test_worker_uses_final_transcribe_once_when_emitted_prefix_exists(monkeypatc
     daemon.transcriber.transcribe_stream = lambda *_args, **_kwargs: iter(["WRONG"])
     daemon.transcriber.transcribe = lambda *_args, **_kwargs: "hello"
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="he",
         )
@@ -914,7 +1262,7 @@ def test_worker_uses_final_transcribe_once_when_emitted_prefix_exists(monkeypatc
 def test_worker_skips_consecutive_duplicate_streaming_delta(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="",
         )
@@ -1038,13 +1386,14 @@ def test_flush_pending_final_audio_queues_after_live_lock_releases(monkeypatch) 
 
 
 def test_flush_pending_final_audio_drops_stale_audio_and_allows_next_recording(
-    monkeypatch,
+    monkeypatch, caplog
 ) -> None:
     daemon = _build_daemon(monkeypatch)
+    caplog.set_level(logging.DEBUG, logger=daemon_module.__name__)
     with daemon._state_lock:
-        daemon._pending_final_audio = SimpleNamespace(
+        daemon._pending_final_audio = daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
-            emitted_prefix="",
+            timing=daemon_module.UtteranceTiming(released_at=0.95),
         )
         daemon._pending_final_audio_reason = "hotkey-release-reconciled"
         daemon._pending_final_audio_created_at_monotonic = 1.0
@@ -1059,6 +1408,11 @@ def test_flush_pending_final_audio_drops_stale_audio_and_allows_next_recording(
     assert daemon._pending_final_audio_reason is None
     assert daemon._pending_final_audio_created_at_monotonic is None
     assert daemon.activity_indicator.hide_calls == 1
+    (summary,) = _utterance_timing(caplog)
+    assert summary["outcome"] == "deferred_timeout"
+    assert summary["deferred_ms"] == "200.0"
+    assert summary["release_to_queue_ms"] == "-"
+    assert summary["release_to_output_done_ms"] == "-"
 
     daemon._on_hotkey_down()
 
@@ -1069,7 +1423,7 @@ def test_flush_pending_final_audio_drops_stale_audio_and_allows_next_recording(
 def test_hotkey_down_ignores_press_while_final_transcription_is_pending(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     with daemon._state_lock:
-        daemon._pending_final_audio = SimpleNamespace(audio=np.zeros((2, 1)), emitted_prefix="")
+        daemon._pending_final_audio = daemon_module._QueuedAudio(audio=np.zeros((2, 1)))
 
     daemon._on_hotkey_down()
 
@@ -1114,7 +1468,7 @@ def test_worker_defers_audio_instead_of_blocking_forever_when_live_lock_is_busy(
 ) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="",
         )
@@ -1149,7 +1503,8 @@ def test_stop_recording_force_closes_recorder_when_stop_fails(monkeypatch) -> No
     daemon = _build_daemon(monkeypatch, config=config)
     daemon.recorder.is_recording = True
 
-    def _raising_stop() -> np.ndarray:
+    def _raising_stop(*, drain_started_at: float | None = None) -> np.ndarray:
+        del drain_started_at
         daemon.recorder.stop_calls += 1
         raise RuntimeError("stop failed")
 
@@ -1174,7 +1529,7 @@ def test_worker_recovers_from_recoverable_stt_failure(monkeypatch) -> None:
 
     daemon.transcriber.transcribe = _raise_timeout  # type: ignore[method-assign]
     daemon._audio_queue.put(
-        SimpleNamespace(
+        daemon_module._QueuedAudio(
             audio=np.array([[0.25], [0.5]], dtype=np.float32),
             emitted_prefix="he",
         )

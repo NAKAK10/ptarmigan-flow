@@ -141,16 +141,16 @@ class AudioRecorder:
         fallback = self._configured_input_device_fallback_label()
         if isinstance(configured, str):
             LOGGER.warning(
-                "Configured input device '%s' could not be resolved because audio device query failed; "
-                "falling back to %s",
+                "Configured input device '%s' could not be resolved because audio device query "
+                "failed; falling back to %s",
                 configured,
                 fallback,
             )
             return
         if isinstance(configured, int):
             LOGGER.warning(
-                "Configured input device index %s could not be resolved because audio device query failed; "
-                "falling back to %s",
+                "Configured input device index %s could not be resolved because audio device query "
+                "failed; falling back to %s",
                 configured,
                 fallback,
             )
@@ -327,20 +327,15 @@ class AudioRecorder:
             self.close()
             raise
 
-    def _drain_before_stop(self) -> None:
-        """Give the driver a brief window to deliver buffered tail frames.
-
-        CoreAudio buffers a few frames beyond what has already reached the
-        callback; without this, the trailing syllable(s) of an utterance can
-        be lost when the stream is torn down immediately on release. Sleep
-        for a short, fixed drain window so this never meaningfully delays
-        stop().
-        """
-        time.sleep(0.06)
-
-    def stop(self) -> np.ndarray:
-        """Stop recording and return audio samples."""
-        self._drain_before_stop()
+    def stop(self, *, drain_started_at: float | None = None) -> np.ndarray:
+        """Stop and return samples, draining from the supplied monotonic timestamp if set."""
+        # Leave time for CoreAudio to deliver buffered frames before teardown
+        # so the end of the utterance reaches the callback.
+        drain_seconds = 0.06
+        if drain_started_at is not None:
+            drain_seconds -= time.monotonic() - drain_started_at
+        if drain_seconds > 0:
+            time.sleep(drain_seconds)
         self._dispose_stream()
 
         with self._lock:

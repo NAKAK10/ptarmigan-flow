@@ -10,6 +10,7 @@ import logging
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -100,6 +101,7 @@ from ptarmigan_flow.permissions import (
 from ptarmigan_flow.stt import availability, model_download
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
 from ptarmigan_flow.stt.haas_runtime import SpeechCppRuntime, find_speech_executable
+from ptarmigan_flow.stt.haas_worker import worker_idle_seconds
 from ptarmigan_flow.stt.model_catalog import (
     search_hub_models,
     verified_model_entries,
@@ -2368,12 +2370,28 @@ def cmd_run(args: argparse.Namespace) -> int:
             )
         return 4
 
+    previous_sigterm = None
+    terminating = False
+
+    def stop_on_sigterm(signum, _frame):
+        nonlocal terminating
+        if not terminating:
+            terminating = True
+            raise SystemExit(128 + signum)
+
     try:
+        if _stt_model_from_config(config).startswith("haas:") and worker_idle_seconds():
+            previous_sigterm = signal.signal(signal.SIGTERM, stop_on_sigterm)
         daemon.run_forever()
     except KeyboardInterrupt:
         LOGGER.info("Interrupted by user")
     finally:
-        daemon.stop()
+        terminating = True
+        try:
+            daemon.stop()
+        finally:
+            if previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)
     return 0
 
 
