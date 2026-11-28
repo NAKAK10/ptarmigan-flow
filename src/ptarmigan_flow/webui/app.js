@@ -498,14 +498,28 @@ function settingsValues() {
   return settings;
 }
 
+function isOllamaProvider(provider) {
+  return provider?.trim().toLowerCase() === "ollama";
+}
+
+function updateThinkingVisibility(provider) {
+  const row = document.getElementById("llm_think_row");
+  if (row) row.hidden = !isOllamaProvider(provider);
+}
+
 // Apply the new snapshot plus edited-field overrides without remounting the form.
 function updateSettingsInputsInPlace() {
   const settings = settingsValues();
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const target = input.id.startsWith("llm_") ? settings.llm_correction : settings;
     const field = input.id.startsWith("llm_") ? input.id.slice(4) : input.id;
-    input.value = target[field] ?? "";
+    if (input.type === "checkbox") {
+      input.checked = Boolean(target[field]);
+    } else {
+      input.value = target[field] ?? "";
+    }
   });
+  updateThinkingVisibility(settings.llm_correction.provider);
   const hotkey = document.getElementById("hotkey");
   if (hotkey) {
     hotkey.dataset.hotkeyValue = settings.hotkey;
@@ -573,6 +587,13 @@ function renderSettings() {
         ${inputRow("llm_provider", "settings_llm_provider_label", llm.provider)}
         ${inputRow("llm_model", "settings_llm_model_label", llm.model)}
         ${inputRow("llm_base_url", "settings_llm_base_url_label", llm.base_url)}
+        <div id="llm_think_row" class="form-row" ${isOllamaProvider(llm.provider) ? "" : "hidden"}>
+          <label class="checkbox-label" for="llm_think">
+            <input id="llm_think" type="checkbox" aria-describedby="llm_think_help" ${llm.think ? "checked" : ""} />
+            ${escapeHtml(t("settings_llm_think_label"))}
+          </label>
+          <p id="llm_think_help" class="form-help">${escapeHtml(t("settings_llm_think_help"))}</p>
+        </div>
       </div>
     </section>
   `;
@@ -966,6 +987,7 @@ function inputRow(id, labelKey, value) {
 
 function settingsPayload(modelOverride = null) {
   const settings = settingsValues();
+  const provider = document.getElementById("llm_provider")?.value ?? settings.llm_correction?.provider;
   return {
     model: modelOverride || settings.model,
     language: document.getElementById("language")?.value ?? settings.language,
@@ -973,9 +995,11 @@ function settingsPayload(modelOverride = null) {
     output_mode: document.getElementById("output_mode")?.value ?? settings.output_mode,
     llm_correction: {
       mode: document.getElementById("llm_mode")?.value ?? settings.llm_correction?.mode,
-      provider: document.getElementById("llm_provider")?.value ?? settings.llm_correction?.provider,
+      provider,
       model: document.getElementById("llm_model")?.value ?? settings.llm_correction?.model,
       base_url: document.getElementById("llm_base_url")?.value ?? settings.llm_correction?.base_url,
+      ...(isOllamaProvider(provider) && settingsDraft.llm_think !== undefined
+        ? { think: settingsDraft.llm_think } : {}),
     },
   };
 }
@@ -984,7 +1008,8 @@ function bindSettings() {
   bindSpeechCppButtons();
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const remember = () => {
-      settingsDraft[input.id] = input.value;
+      settingsDraft[input.id] = input.type === "checkbox" ? input.checked : input.value;
+      if (input.id === "llm_provider") updateThinkingVisibility(input.value);
       updateSaveFeedback("settings");
     };
     input.addEventListener("input", remember);
@@ -1024,7 +1049,9 @@ function settingsHaveChanges() {
   return ["model", "language", "hotkey", "output_mode"].some(key => current[key] !== saved[key]) ||
     ["mode", "provider", "model", "base_url"].some(key =>
       String(current.llm_correction?.[key] ?? "").trim() !==
-      String(saved.llm_correction?.[key] ?? "").trim());
+      String(saved.llm_correction?.[key] ?? "").trim()) ||
+    (isOllamaProvider(current.llm_correction?.provider) &&
+      Boolean(current.llm_correction?.think) !== Boolean(saved.llm_correction?.think));
 }
 
 function dictionaryContent(draft = null) {
@@ -1109,6 +1136,7 @@ function settingsValidationText(errors) {
     "llm_correction.provider": "settings_llm_provider_label",
     "llm_correction.model": "settings_llm_model_label",
     "llm_correction.base_url": "settings_llm_base_url_label",
+    "llm_correction.think": "settings_llm_think_label",
     "llm_correction.glossary": "settings_llm_glossary_label",
   };
   const fields = [...new Set((errors || []).map((field) => {
@@ -1192,7 +1220,7 @@ function mergeSavedSettings(saved, scope) {
     for (const key of ["model", "language", "hotkey", "output_mode"]) {
       settings[key] = saved[key];
     }
-    for (const key of ["mode", "provider", "model", "base_url"]) {
+    for (const key of ["mode", "provider", "model", "base_url", "think"]) {
       settings.llm_correction[key] = saved.llm_correction[key];
     }
   }

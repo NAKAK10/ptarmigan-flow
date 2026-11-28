@@ -17,6 +17,7 @@ from ptarmigan_flow.app_daemon_controller import (
 )
 from ptarmigan_flow.config import AppConfig
 from ptarmigan_flow.presentation.cli import commands as cli_commands
+from ptarmigan_flow.presentation.cli.parser import build_parser
 from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_TOKEN
 from ptarmigan_flow.stt.haas_worker import WORKER_IDLE_ENV
 
@@ -411,15 +412,15 @@ def test_in_process_daemon_controller_forwards_llm_override(monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("model", "idle_seconds", "handle_sigterm"),
+    ("model", "idle_seconds", "handle_sigterm", "ollama_timeout"),
     [
-        ("moonshine:tiny", "30", False),
-        (HAAS_MODEL_TOKEN, "0", False),
-        (HAAS_MODEL_TOKEN, "30", True),
+        ("moonshine:tiny", "30", False, None),
+        (HAAS_MODEL_TOKEN, "0", False, 1.0),
+        (HAAS_MODEL_TOKEN, "30", True, None),
     ],
 )
 def test_cli_run_uses_shared_daemon_builder(
-    model, idle_seconds, handle_sigterm, monkeypatch, tmp_path
+    model, idle_seconds, handle_sigterm, ollama_timeout, monkeypatch, tmp_path
 ) -> None:
     monkeypatch.setenv(WORKER_IDLE_ENV, idle_seconds)
     config_path = tmp_path / "config.toml"
@@ -476,10 +477,17 @@ def test_cli_run_uses_shared_daemon_builder(
         lambda: SimpleNamespace(all_granted=True),
     )
     monkeypatch.setattr(cli_commands, "_llm_enabled_for_this_run", lambda _config: False)
+
+    def fake_runtime_post_processor(
+        _config, *, base_processor, llm_enabled_override, ollama_correction_timeout_seconds
+    ):
+        assert ollama_correction_timeout_seconds == ollama_timeout
+        return post_processor
+
     monkeypatch.setattr(
         cli_commands,
         "_build_runtime_post_processor",
-        lambda _config, *, base_processor, llm_enabled_override: post_processor,
+        fake_runtime_post_processor,
     )
     monkeypatch.setattr(cli_commands, "_streaming_supported_by_output_mode", lambda _config: True)
     monkeypatch.setattr(cli_commands, "_log_stt_startup_download_if_needed", lambda _model: None)
@@ -498,7 +506,10 @@ def test_cli_run_uses_shared_daemon_builder(
             assert handler is original_sigterm
 
     monkeypatch.setattr(daemon, "run_forever", run_forever)
-    args = SimpleNamespace(config=str(config_path))
+    argv = ["run", "--config", str(config_path)]
+    if ollama_timeout is not None:
+        argv.extend(["--ollama-correction-timeout", str(ollama_timeout)])
+    args = build_parser().parse_args(argv)
     if handle_sigterm:
         with pytest.raises(SystemExit) as exc:
             cli_commands.cmd_run(args)
@@ -516,6 +527,15 @@ def test_cli_run_uses_shared_daemon_builder(
     assert daemon.run_calls == 1
     assert daemon.stop_calls == 1
     assert downloads == ([model] if model.startswith("haas:") else [])
+
+
+@pytest.mark.parametrize("invalid", ["0", "-1", "5.1", "nan", "inf", "slow"])
+def test_cli_run_rejects_invalid_ollama_correction_timeout(invalid, capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["run", "--ollama-correction-timeout", invalid])
+
+    assert exc.value.code == 2
+    assert "expected a number of seconds greater than 0 and at most 5" in capsys.readouterr().err
 
 
 def test_haas_gui_preflight_runs_in_background_before_recording(monkeypatch, tmp_path) -> None:

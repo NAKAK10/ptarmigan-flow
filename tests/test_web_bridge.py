@@ -31,7 +31,9 @@ def test_ns_to_py_converts_foundation_collections_recursively() -> None:
                 {
                     "items": Foundation.NSArray.arrayWithArray_(
                         [
-                            Foundation.NSDictionary.dictionaryWithDictionary_({"name": "tiny"}),
+                            Foundation.NSDictionary.dictionaryWithDictionary_(
+                                {"name": "tiny", "think": False}
+                            ),
                             "plain",
                         ]
                     )
@@ -44,12 +46,13 @@ def test_ns_to_py_converts_foundation_collections_recursively() -> None:
 
     assert converted == {
         "id": "message-1",
-        "payload": {"items": [{"name": "tiny"}, "plain"]},
+        "payload": {"items": [{"name": "tiny", "think": False}, "plain"]},
     }
     assert type(converted) is dict
     assert type(converted["payload"]) is dict
     assert type(converted["payload"]["items"]) is list
     assert type(converted["payload"]["items"][0]) is dict
+    assert converted["payload"]["items"][0]["think"] is False
 
 
 @dataclass(frozen=True)
@@ -152,6 +155,7 @@ def test_get_state_returns_web_ui_snapshot_with_localized_strings_and_download_s
         "provider": "ollama",
         "model": "qwen-test",
         "base_url": "http://localhost:11434",
+        "think": False,
         "glossary": [],
     }
     assert state["models"] == [
@@ -477,7 +481,50 @@ def test_save_settings_preserves_llm_glossary_and_think(tmp_path: Path) -> None:
     assert loaded.text.llm_correction.model == "gpt-oss:20b"
     assert loaded.text.llm_correction.glossary == ["issue", "PR"]
     assert result["settings"]["llm_correction"]["glossary"] == ["issue", "PR"]
+    assert result["settings"]["llm_correction"]["think"] is True
     assert loaded.text.llm_correction.think == "low"
+
+
+def test_save_settings_round_trips_ollama_thinking_switch(tmp_path: Path) -> None:
+    dispatcher = _dispatcher(tmp_path)
+    settings = dispatcher.handle_action("getState", {})["settings"]
+    llm = settings["llm_correction"]
+    assert llm["think"] is False
+
+    for enabled in (True, False):
+        llm["think"] = enabled
+        result = dispatcher.handle_action("saveSettings", settings)
+        assert result["saved"] is True
+        assert result["settings"]["llm_correction"]["think"] is enabled
+        reloaded = _dispatcher(tmp_path).handle_action("getState", {})["settings"]
+        assert reloaded["llm_correction"]["think"] is enabled
+        assert load_config(tmp_path / "config.toml").text.llm_correction.think is enabled
+
+
+def test_save_settings_preserves_ollama_thinking_when_using_lmstudio(tmp_path: Path) -> None:
+    dispatcher = _dispatcher(tmp_path)
+    path = tmp_path / "config.toml"
+    config = load_config(path)
+    config.text.llm_correction.think = True
+    write_config(path, config)
+    settings = dispatcher.handle_action("getState", {})["settings"]
+    settings["llm_correction"].update(provider="lmstudio", think=False)
+
+    assert dispatcher.handle_action("saveSettings", settings)["saved"] is True
+    llm = load_config(path).text.llm_correction
+    assert llm.provider == "lmstudio"
+    assert llm.think is True
+
+
+def test_save_settings_rejects_non_boolean_thinking_switch(tmp_path: Path) -> None:
+    dispatcher = _dispatcher(tmp_path)
+    settings = dispatcher.handle_action("getState", {})["settings"]
+    settings["llm_correction"]["think"] = "false"
+
+    assert dispatcher.handle_action("saveSettings", settings) == {
+        "saved": False,
+        "errors": ["llm_correction.think"],
+    }
 
 
 def test_save_settings_glossary_only_preserves_latest_vllm_config(tmp_path: Path) -> None:
@@ -602,6 +649,7 @@ def test_save_settings_glossary_preserves_latest_unrelated_config(
     dispatcher = _dispatcher(tmp_path)
     config_path = tmp_path / "config.toml"
     settings = dispatcher.handle_action("getState", {})["settings"]
+    del settings["llm_correction"]["think"]
     if include_glossary:
         settings["llm_correction"]["glossary"] = ["new term"]
     else:

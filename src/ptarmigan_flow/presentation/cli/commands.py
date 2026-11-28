@@ -1491,6 +1491,7 @@ def _build_runtime_post_processor(
     *,
     base_processor: TextPostProcessor,
     llm_enabled_override: bool | None = None,
+    ollama_correction_timeout_seconds: float | None = None,
 ) -> TextPostProcessor:
     return build_runtime_post_processor_use_case(
         config,
@@ -1498,6 +1499,7 @@ def _build_runtime_post_processor(
         llm_enabled_override=llm_enabled_override,
         is_interactive_session=_is_interactive_session,
         prompt_llm_for_this_run=_prompt_llm_correction_for_this_run,
+        ollama_correction_timeout_seconds=ollama_correction_timeout_seconds,
         llm_processor_factory=LLMPostProcessor,
     )
 
@@ -2328,6 +2330,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         config,
         base_processor=correction_result.rules,
         llm_enabled_override=llm_enabled,
+        ollama_correction_timeout_seconds=getattr(args, "ollama_correction_timeout", None),
     )
     output_cfg = getattr(config, "output", None)
     output_mode = str(getattr(output_cfg, "mode", "clipboard_paste")).strip().lower()

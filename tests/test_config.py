@@ -1,3 +1,5 @@
+import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,7 @@ def test_write_example_and_load_config(tmp_path: Path) -> None:
     assert loaded.text.llm_correction.timeout_seconds == 5.0
     assert loaded.text.llm_correction.max_input_chars == 500
     assert loaded.text.llm_correction.enabled_tools is False
+    assert loaded.text.llm_correction.think is False
 
 
 def test_config_example_documents_language_choices() -> None:
@@ -154,30 +157,35 @@ def test_write_config_round_trips_llm_glossary_and_think(tmp_path: Path) -> None
     assert loaded.text.llm_correction.think == "low"
 
 
-def test_write_config_omits_unset_llm_think(tmp_path: Path) -> None:
+def test_load_config_defaults_missing_llm_think_to_false(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.toml"
-    config = load_config(cfg_path)
-    config.text.llm_correction.think = None
+    cfg_path.write_text('[text.llm_correction]\nprovider = "ollama"\n', encoding="utf-8")
 
-    write_config(cfg_path, config)
-
-    assert "think" not in cfg_path.read_text(encoding="utf-8")
-    loaded = load_config(cfg_path)
-    assert loaded.text.llm_correction.think is None
-    assert loaded.text.llm_correction.glossary == []
+    assert load_config(cfg_path).text.llm_correction.think is False
 
 
-def test_load_config_accepts_llm_glossary_and_boolean_think(tmp_path: Path) -> None:
+@pytest.mark.parametrize("use_fallback_writer", [False, True])
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [("true", True), ("false", False), ('"TRUE"', True), ('"false"', False), ('"  "', False)],
+)
+def test_llm_think_round_trips_as_toml_boolean(
+    tmp_path: Path, monkeypatch, literal: str, expected: bool, use_fallback_writer: bool
+) -> None:
     cfg_path = tmp_path / "config.toml"
-    cfg_path.write_text(
-        '[text.llm_correction]\nglossary = ["issue", "PR"]\nthink = true\n',
-        encoding="utf-8",
-    )
+    cfg_path.write_text(f"[text.llm_correction]\nthink = {literal}\n", encoding="utf-8")
+    if use_fallback_writer:
+        monkeypatch.setitem(sys.modules, "tomli_w", None)
 
     loaded = load_config(cfg_path)
-
-    assert loaded.text.llm_correction.glossary == ["issue", "PR"]
-    assert loaded.text.llm_correction.think == "true"
+    assert loaded.text.llm_correction.think is expected
+    # Populate optional fields so tomli_w can serialize without falling back.
+    loaded.audio.input_device = "Test microphone"
+    loaded.text.dictionary_path = str(tmp_path / "dictionary.toml")
+    loaded.text.llm_correction.api_key = "test-key"
+    write_config(cfg_path, loaded)
+    assert tomllib.loads(cfg_path.read_text())["text"]["llm_correction"]["think"] is expected
+    assert load_config(cfg_path).text.llm_correction.think is expected
 
 
 def test_load_config_rejects_invalid_vllm_startup_preset(tmp_path: Path) -> None:

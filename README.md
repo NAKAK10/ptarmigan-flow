@@ -152,6 +152,17 @@ Hub results are marked `unverified Hub result`; they keep the same `stt.model = 
 
 Use `pflow config language` or `pflow init` to select `en`, `ja`, `zh`, or a custom language code with descriptions.
 
+## Ollama Thinking
+
+Thinking is off by default for Ollama transcription correction. To enable it,
+turn on **Enable Ollama thinking** under **Settings → LLM Correction**, save, and
+restart voice input. You can also set `think = true` under `[text.llm_correction]`
+in your config.
+
+Some models, such as GPT-OSS, always reason. Ollama can use a lower thinking
+level for those models. The toggle applies to Ollama’s native chat API only.
+See the [Ollama thinking documentation](https://docs.ollama.com/capabilities/thinking).
+
 ## LLM Correction Glossary
 Register preferred spellings for the LLM correction step (`[text.llm_correction].glossary`):
 
@@ -160,3 +171,17 @@ pflow glossary list                  # show registered terms
 pflow glossary add issue PR          # add terms (duplicates are skipped)
 pflow glossary remove PR             # remove terms
 ```
+
+## Ollama Correction Timing
+
+To try a shorter Ollama correction timeout for one run:
+
+```bash
+pflow run --ollama-correction-timeout 1.0
+```
+
+This caps the configured timeout for Ollama correction socket operations. A timeout
+outputs the transcript without LLM formatting and starts the existing correction
+cooldown. Set `log_level = "DEBUG"` under `[runtime]` in the config to see
+`ollama_request_timing` and `ollama_correction` alongside `utterance_timing` using
+the same `task_id`.

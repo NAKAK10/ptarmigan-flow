@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
+from ptarmigan_flow._timing import active_utterance, milliseconds
 from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 
@@ -76,6 +77,10 @@ class LLMClientError(RuntimeError):
     """Raised when the LLM endpoint cannot provide a usable response."""
 
 
+class _LLMRequestTimeout(LLMClientError):
+    """Raised when a request hits its socket timeout."""
+
+
 @dataclass(slots=True)
 class LLMCorrectionSettings:
     provider: str
@@ -87,7 +92,8 @@ class LLMCorrectionSettings:
     enabled_tools: bool
     language: str
     glossary: list[str] = field(default_factory=list)
-    think: str | None = None
+    think: bool | str = False
+    ollama_correction_timeout_seconds: float | None = None
 
 
 class LLMClient(Protocol):
@@ -132,19 +138,6 @@ def _strip_transcript_tags(text: str) -> str:
     return stripped.strip()
 
 
-def _resolve_think(value: str | None) -> str | bool | None:
-    if value is None:
-        return None
-    normalized = value.strip().lower()
-    if not normalized:
-        return None
-    if normalized == "true":
-        return True
-    if normalized == "false":
-        return False
-    return normalized
-
-
 def _http_json_request(
     *,
     method: str,
@@ -174,9 +167,11 @@ def _http_json_request(
         raise LLMClientError(f"HTTP {exc.code}") from exc
     except URLError as exc:
         reason = getattr(exc, "reason", exc)
+        if isinstance(reason, TimeoutError):
+            raise _LLMRequestTimeout(f"Connection failed: {reason}") from exc
         raise LLMClientError(f"Connection failed: {reason}") from exc
     except TimeoutError as exc:
-        raise LLMClientError("Request timed out") from exc
+        raise _LLMRequestTimeout("Request timed out") from exc
 
     try:
         parsed = json.loads(raw)
@@ -187,14 +182,40 @@ def _http_json_request(
     return parsed
 
 
+def _ollama_duration_ms(payload: dict[str, Any], key: str) -> str:
+    duration_ns = payload.get(key)
+    # Ollama reports nanoseconds as a signed 64-bit duration.
+    if type(duration_ns) in (int, float) and 0 <= duration_ns < 2**63:
+        return milliseconds(duration_ns / 1_000_000_000)
+    return "-"
+
+
+def _timing_task_id() -> str:
+    timing = active_utterance.get()
+    return timing.task_id if timing is not None else "-"
+
+
+def _log_ollama_correction_outcome(outcome: str, reason: str) -> None:
+    if LOGGER.isEnabledFor(logging.DEBUG):
+        LOGGER.debug(
+            "ollama_correction task_id=%s outcome=%s reason=%s",
+            _timing_task_id(),
+            outcome,
+            reason,
+        )
+
+
 class OllamaClient:
     def __init__(self, settings: LLMCorrectionSettings) -> None:
         self._base_url = settings.base_url.rstrip("/") + "/"
         self._model = settings.model
         self._timeout_seconds = settings.timeout_seconds
+        self._correction_timeout_seconds = settings.ollama_correction_timeout_seconds
+        if self._correction_timeout_seconds is None:
+            self._correction_timeout_seconds = self._timeout_seconds
         self._api_key = settings.api_key
         self._system_instruction = _build_system_instruction(settings.language, settings.glossary)
-        self._think = _resolve_think(settings.think)
+        self._think = settings.think
 
     def _url(self, path: str) -> str:
         return urljoin(self._base_url, path.lstrip("/"))
@@ -221,29 +242,50 @@ class OllamaClient:
         request_payload: dict[str, Any] = {
             "model": self._model,
             "stream": False,
+            "think": self._think,
             "messages": [
                 {"role": "system", "content": self._system_instruction},
                 {"role": "user", "content": _wrap_transcript(text)},
             ],
             "options": {"temperature": 0},
         }
-        if self._think is not None:
-            request_payload["think"] = self._think
-        payload = _http_json_request(
-            method="POST",
-            url=self._url("/api/chat"),
-            timeout_seconds=self._timeout_seconds,
-            api_key=self._api_key,
-            payload=request_payload,
-        )
-        message = payload.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str):
-            raise LLMClientError("Ollama response is missing 'message.content' text")
-        stripped = _strip_transcript_tags(content)
-        if not stripped:
-            raise LLMClientError("Ollama returned empty response")
-        return stripped
+        started_at = time.monotonic() if LOGGER.isEnabledFor(logging.DEBUG) else None
+        payload: dict[str, Any] = {}
+        outcome = "failure"
+        try:
+            payload = _http_json_request(
+                method="POST",
+                url=self._url("/api/chat"),
+                timeout_seconds=self._correction_timeout_seconds,
+                api_key=self._api_key,
+                payload=request_payload,
+            )
+            message = payload.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, str):
+                raise LLMClientError("Ollama response is missing 'message.content' text")
+            # Older templates can put reasoning in content with only a closing tag.
+            _, _, content = content.rpartition("</think>")
+            stripped = _strip_transcript_tags(content)
+            if "<think>" in stripped:
+                raise LLMClientError("Ollama returned an unfinished thinking trace")
+            if not stripped:
+                raise LLMClientError("Ollama returned empty response")
+            outcome = "success"
+            return stripped
+        finally:
+            if started_at is not None:
+                LOGGER.debug(
+                    "ollama_request_timing task_id=%s outcome=%s client_ms=%s "
+                    "load_ms=%s prompt_eval_ms=%s generation_ms=%s total_ms=%s",
+                    _timing_task_id(),
+                    outcome,
+                    milliseconds(time.monotonic() - started_at),
+                    _ollama_duration_ms(payload, "load_duration"),
+                    _ollama_duration_ms(payload, "prompt_eval_duration"),
+                    _ollama_duration_ms(payload, "eval_duration"),
+                    _ollama_duration_ms(payload, "total_duration"),
+                )
 
 
 class LMStudioClient:
@@ -340,6 +382,7 @@ class LLMPostProcessor(TextPostProcessor):
     def __init__(self, settings: LLMCorrectionSettings) -> None:
         self._settings = settings
         self._client = _build_client(settings)
+        self._is_ollama = settings.provider.strip().lower() == "ollama"
         self._disabled_until = 0.0
 
     def preflight(self) -> None:
@@ -348,10 +391,14 @@ class LLMPostProcessor(TextPostProcessor):
     def apply(self, text: str) -> str:
         normalized = normalize_transcript_text(text)
         if not normalized:
+            if self._is_ollama:
+                _log_ollama_correction_outcome("skip", "empty_input")
             return ""
 
         now = time.monotonic()
         if now < self._disabled_until:
+            if self._is_ollama:
+                _log_ollama_correction_outcome("skip", "cooldown")
             return normalized
 
         limited, remainder = _split_for_correction(normalized, self._settings.max_input_chars)
@@ -359,11 +406,21 @@ class LLMPostProcessor(TextPostProcessor):
             corrected = self._client.correct(limited)
         except LLMClientError as exc:
             self._disabled_until = now + _CIRCUIT_BREAK_SECONDS
-            LOGGER.warning(
-                "LLM correction failed; using raw transcript for %.0fs (%s)",
-                _CIRCUIT_BREAK_SECONDS,
-                exc,
-            )
+            if self._is_ollama:
+                reason = "timeout" if isinstance(exc, _LLMRequestTimeout) else "request_failed"
+                _log_ollama_correction_outcome("fallback", reason)
+                LOGGER.warning(
+                    "Ollama correction failed (%s); using transcript without LLM correction "
+                    "during the %.0fs cooldown",
+                    reason,
+                    _CIRCUIT_BREAK_SECONDS,
+                )
+            else:
+                LOGGER.warning(
+                    "LLM correction failed; using raw transcript for %.0fs (%s)",
+                    _CIRCUIT_BREAK_SECONDS,
+                    exc,
+                )
             return normalized
 
         corrected_normalized = normalize_transcript_text(corrected)

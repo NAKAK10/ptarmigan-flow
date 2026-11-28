@@ -19,6 +19,7 @@ from ptarmigan_flow.app_settings_model import (
 )
 from ptarmigan_flow.config import (
     LLMCorrectionMode,
+    LLMProvider,
     OutputMode,
     default_config_path,
     ensure_config_exists,
@@ -332,16 +333,17 @@ class WebBridgeDispatcher:
         config.language = settings.language
         config.hotkey.key = settings.hotkey
         config.output.mode = OutputMode(settings.output_mode)
-        config.text.llm_correction.mode = LLMCorrectionMode(str(llm_payload["mode"]).strip())
-        config.text.llm_correction.provider = str(llm_payload["provider"]).strip()
-        config.text.llm_correction.model = str(llm_payload["model"]).strip()
-        config.text.llm_correction.base_url = str(llm_payload["base_url"]).strip()
+        llm = config.text.llm_correction
+        llm.mode = LLMCorrectionMode(str(llm_payload["mode"]).strip())
+        llm.provider = str(llm_payload["provider"]).strip()
+        llm.model = str(llm_payload["model"]).strip()
+        llm.base_url = str(llm_payload["base_url"]).strip()
+        if "think" in llm_payload and llm.provider.lower() == LLMProvider.OLLAMA:
+            llm.think = llm_payload["think"]
         if "glossary" in llm_payload:
-            config.text.llm_correction.glossary = list(
-                dict.fromkeys(term.strip() for term in llm_payload["glossary"])
-            )
+            llm.glossary = list(dict.fromkeys(term.strip() for term in llm_payload["glossary"]))
         self._write_config(config)
-        self.deps.llm_mode_saved(str(config.text.llm_correction.mode.value))
+        self.deps.llm_mode_saved(llm.mode.value)
         return {"saved": True, "settings": _settings_payload(config)}
 
     def _validate_settings(self, settings: AppSettingsModel) -> list[str]:
@@ -463,6 +465,7 @@ def _settings_payload(config) -> dict[str, Any]:
             "provider": str(llm.provider),
             "model": str(llm.model),
             "base_url": str(llm.base_url),
+            "think": bool(llm.think),
             "glossary": list(llm.glossary),
         },
     }
@@ -487,6 +490,8 @@ def _validate_llm_payload(payload: dict[str, Any]) -> list[str]:
     for field_name in ("provider", "model", "base_url"):
         if not str(payload.get(field_name, "")).strip():
             errors.append(f"llm_correction.{field_name}")
+    if "think" in payload and not isinstance(payload["think"], bool):
+        errors.append("llm_correction.think")
     if "glossary" in payload:
         errors.extend(_validate_glossary(payload["glossary"]))
     return errors

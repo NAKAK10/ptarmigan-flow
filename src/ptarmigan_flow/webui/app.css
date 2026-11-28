@@ -426,6 +426,23 @@ p {
   margin-top: var(--space-4);
 }
 
+.form-row[hidden] {
+  display: none;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.checkbox-label input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
 label {
   color: var(--muted);
   font-size: 13px;

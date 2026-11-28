@@ -102,7 +102,7 @@ def build_llm_settings_from_config(
             for term in (getattr(llm_cfg, "glossary", None) or [])
             if str(term).strip()
         ],
-        think=normalize_optional_secret(getattr(llm_cfg, "think", None)),
+        think=getattr(llm_cfg, "think", False),
     )
 
 
@@ -158,6 +158,7 @@ def build_runtime_post_processor(
     llm_enabled_override: bool | None = None,
     is_interactive_session: Callable[[], bool],
     prompt_llm_for_this_run: Callable[[], bool],
+    ollama_correction_timeout_seconds: float | None = None,
     llm_processor_factory: Callable[[LLMCorrectionSettings], TextPostProcessor] | None = None,
 ) -> TextPostProcessor:
     llm_cfg = getattr(getattr(config, "text", None), "llm_correction", None)
@@ -178,6 +179,16 @@ def build_runtime_post_processor(
             "continuing without LLM correction"
         )
         return base_processor
+
+    if settings.provider == "ollama" and ollama_correction_timeout_seconds is not None:
+        settings.ollama_correction_timeout_seconds = min(
+            settings.timeout_seconds, ollama_correction_timeout_seconds
+        )
+        LOGGER.info(
+            "Ollama correction socket timeout for this run is %.3gs. "
+            "Timed-out requests use the transcript without LLM correction.",
+            settings.ollama_correction_timeout_seconds,
+        )
 
     factory = llm_processor_factory or LLMPostProcessor
     try:

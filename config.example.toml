@@ -115,6 +115,6 @@ max_input_chars = 500
 enabled_tools = false
 # Preferred spellings of terms that may appear in dictation (passed to the LLM as hints).
 # glossary = ["issue", "PR", "Ollama"]
-# Ollama "think" parameter for reasoning models: "low" | "medium" | "high" | "true" | "false".
-# Omitted from requests when unset.
-# think = "low"
+# Ollama /api/chat only. Use true to request thinking on a supported model.
+# Some models always reason and accept named levels such as "low".
+think = false

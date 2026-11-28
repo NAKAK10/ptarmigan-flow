@@ -5,7 +5,9 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { test } = require('node:test');
 
-function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } = {}) {
+function fixture({
+  glossary = [], mode = 'always', provider = 'ollama', think, initialRoute = 'settings',
+} = {}) {
   const nodes = new Map();
   const keys = new Map();
   const element = (id, value = '') => ({
@@ -101,6 +103,16 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
       for (const match of value.matchAll(/<input id="([^"]+)" value="([^"]*)"/g)) {
         nodes.set(match[1], element(match[1], match[2]));
       }
+      const thinkRow = value.match(/<div id="llm_think_row" class="form-row" ([^>]*)>/);
+      if (thinkRow) {
+        const row = element('llm_think_row');
+        row.hidden = thinkRow[1] === 'hidden';
+        nodes.set(row.id, row);
+        const input = element('llm_think');
+        input.type = 'checkbox';
+        input.checked = /id="llm_think"[^>]+\bchecked\b/.test(value);
+        nodes.set(input.id, input);
+      }
       for (const match of value.matchAll(/<textarea id="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g)) {
         // HTML textarea parsing discards the first newline after the start tag.
         const text = match[2].replace(/^\n/, '').replaceAll('&quot;', '"').replaceAll('&lt;', '<')
@@ -150,7 +162,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
     querySelectorAll(selector) {
       if (selector === 'select[id], input[id]') {
-        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url'].includes(node.id));
+        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_think'].includes(node.id));
       }
       if (selector === '[data-route]') {
         return [...nodes.values()].filter(node => node.dataset.route);
@@ -188,7 +200,10 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     settings: {
       model: 'moonshine:tiny', language: 'en', hotkey: 'right_cmd',
       output_mode: 'direct_typing',
-      llm_correction: { mode, provider: 'ollama', model: 'old', base_url: 'http://old', glossary },
+      llm_correction: {
+        mode, provider, model: 'old', base_url: 'http://old', glossary,
+        ...(think === undefined ? {} : { think }),
+      },
     },
     models: ['moonshine:tiny', 'moonshine:base'].map(token => ({ token, label: token, downloaded: false })),
     dictionary: { exact: { Stored: ['stored'] }, regex: {} },
@@ -202,7 +217,8 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     nav(target) { nodes.get(`nav-${target}`).listeners.click(); },
     edit(id, value, type = 'input') {
       const node = nodes.get(id);
-      node.value = value;
+      if (node.type === 'checkbox') node.checked = value;
+      else node.value = value;
       node.listeners[type]?.();
     },
     push(event, snapshot) { window.app.dispatch({ event, payload: snapshot }); },
@@ -217,6 +233,63 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
   };
 }
+
+test('Ollama thinking starts unchecked, uses a label, and saves both checkbox values', async () => {
+  const f = fixture();
+  assert.equal(f.nodes.get('llm_think_row').hidden, false);
+  assert.equal(f.nodes.get('llm_think').checked, false);
+  assert.match(f.html(), /<label class="checkbox-label" for="llm_think">[\s\S]*?settings_llm_think_label/);
+  assert.match(f.html(), /id="llm_think" type="checkbox" aria-describedby="llm_think_help"/);
+  assert.ok(!Object.hasOwn(f.payload().llm_correction, 'think'));
+
+  f.run(`let persisted = state;
+    let savedThinking;
+    bridge = async (action, payload) => {
+      if (action === 'saveSettings') {
+        savedThinking = payload.llm_correction.think;
+        persisted = { ...persisted, settings: { ...persisted.settings, ...payload, llm_correction: {
+          ...persisted.settings.llm_correction, ...payload.llm_correction,
+        } } };
+        return { saved: true, settings: persisted.settings };
+      }
+      return persisted;
+    };`);
+  for (const enabled of [true, false]) {
+    f.edit('llm_think', enabled, 'change');
+    assert.equal(f.payload().llm_correction.think, enabled);
+    assert.equal(f.run('settingsHaveChanges()'), true);
+    await f.nodes.get('save-settings').listeners.click();
+    assert.equal(f.run('savedThinking'), enabled);
+    assert.equal(f.run('state.settings.llm_correction.think'), enabled);
+    assert.equal(f.nodes.get('llm_think').checked, enabled);
+    assert.equal(f.run('settingsHaveChanges()'), false);
+    assert.ok(!Object.hasOwn(f.payload().llm_correction, 'think'));
+    assert.match(f.nodes.get('settings-error').textContent, /settings_saved_message/);
+  }
+});
+
+test('Ollama thinking follows snapshots and stays scoped to the Ollama provider', () => {
+  const f = fixture({ provider: 'lmstudio', think: true });
+  const row = f.nodes.get('llm_think_row');
+  const input = f.nodes.get('llm_think');
+  assert.equal(row.hidden, true);
+  const snapshot = structuredClone(f.initial);
+  snapshot.settings.llm_correction.provider = ' Ollama ';
+  f.push('daemonState', snapshot);
+  assert.equal(f.nodes.get('llm_think'), input);
+  assert.equal(row.hidden, false);
+  assert.equal(input.checked, true);
+
+  f.edit('llm_think', false);
+  f.push('daemonState', snapshot);
+  assert.equal(input.checked, false);
+  f.edit('llm_provider', 'lmstudio');
+  assert.equal(row.hidden, true);
+  assert.ok(!Object.hasOwn(f.payload().llm_correction, 'think'));
+  f.edit('llm_provider', 'ollama');
+  assert.equal(row.hidden, false);
+  assert.equal(f.payload().llm_correction.think, false);
+});
 
 for (const key of [null, 'Enter', ' ']) {
   test(`model selection (${key || 'click'}) preserves every edited field`, () => {

@@ -1,6 +1,19 @@
 from __future__ import annotations
 
+import json
+import logging
+from io import BytesIO
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+
+import pytest
+
 import ptarmigan_flow.text_processing.llm as llm_module
+from ptarmigan_flow._timing import UtteranceTiming, active_utterance
+from ptarmigan_flow.application.use_cases.llm_runtime import build_llm_settings_from_config
+from ptarmigan_flow.config import AppConfig, load_config
+from ptarmigan_flow.presentation.cli.commands import _build_runtime_post_processor
+from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor
 from ptarmigan_flow.text_processing.llm import (
     LLMClientError,
     LLMCorrectionSettings,
@@ -16,7 +29,7 @@ def _settings(
     language: str = "ja",
     max_input_chars: int = 500,
     glossary: list[str] | None = None,
-    think: str | None = None,
+    think: bool | str = False,
 ) -> LLMCorrectionSettings:
     return LLMCorrectionSettings(
         provider=provider,
@@ -69,7 +82,7 @@ def test_ollama_client_correct_uses_chat_api_with_system_and_user_messages(monke
     assert payload["stream"] is False
     assert payload["options"] == {"temperature": 0}
     assert "prompt" not in payload
-    assert "think" not in payload
+    assert payload["think"] is False
     messages = payload["messages"]
     assert [message["role"] for message in messages] == ["system", "user"]
     assert messages[1]["content"] == "<transcript>input text</transcript>"
@@ -95,6 +108,87 @@ def test_ollama_client_strips_echoed_transcript_tags(monkeypatch) -> None:
     assert client.correct("この一周です") == "このissueです"
 
 
+def test_ollama_timing_correlates_request_and_retains_only_duration_metadata(
+    monkeypatch, caplog
+) -> None:
+    _capture_requests(
+        monkeypatch,
+        {
+            "message": {"content": "private-response"},
+            "load_duration": 12_500_000,
+            "prompt_eval_duration": 52_000_000.0,
+            "eval_duration": 60_000_000,
+            "total_duration": 125_000_000,
+            "other": "private-metadata",
+        },
+    )
+    clock = iter([1.0, 1.125])
+    monkeypatch.setattr(llm_module, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    timing = UtteranceTiming(released_at=0)
+    token = active_utterance.set(timing)
+    try:
+        with caplog.at_level(logging.DEBUG, logger=llm_module.__name__):
+            assert OllamaClient(_settings("ollama")).correct("private-speech") == "private-response"
+    finally:
+        active_utterance.reset(token)
+
+    assert caplog.messages == [
+        f"ollama_request_timing task_id={timing.task_id} outcome=success client_ms=125.0 "
+        "load_ms=12.5 prompt_eval_ms=52.0 generation_ms=60.0 total_ms=125.0"
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid", [True, -1, float("nan"), float("inf"), 2**80, "123", {"private": 123}, None]
+)
+def test_ollama_timing_omits_invalid_and_missing_durations(monkeypatch, caplog, invalid) -> None:
+    _capture_requests(
+        monkeypatch,
+        {"message": {"content": "fixed"}, "load_duration": invalid, "eval_duration": 0},
+    )
+    with caplog.at_level(logging.DEBUG, logger=llm_module.__name__):
+        assert OllamaClient(_settings("ollama")).correct("speech") == "fixed"
+
+    (message,) = caplog.messages
+    assert message.endswith("load_ms=- prompt_eval_ms=- generation_ms=0.0 total_ms=-")
+
+
+def test_ollama_failure_and_cooldown_logs_exclude_http_error_details(monkeypatch, caplog) -> None:
+    requests = []
+
+    def reject(request, *, timeout):
+        requests.append(request)
+        raise HTTPError(request.full_url, 500, "private-error", {}, BytesIO(b"private-error-body"))
+
+    monkeypatch.setattr(llm_module, "urlopen", reject)
+    settings = _settings("ollama", glossary=["private-glossary"])
+    settings.base_url = "http://localhost:11434/private-path"
+    settings.api_key = "private-token"
+    processor = LLMPostProcessor(settings)
+    timing = UtteranceTiming(released_at=0)
+    token = active_utterance.set(timing)
+    try:
+        with caplog.at_level(logging.DEBUG, logger=llm_module.__name__):
+            assert processor.apply("  private-transcript  ") == "private-transcript"
+            assert processor.apply("another-transcript") == "another-transcript"
+            assert processor.apply(" ") == ""
+    finally:
+        active_utterance.reset(token)
+
+    assert len(requests) == 1
+    debug_messages = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    request_timing, fallback, cooldown, empty_input = debug_messages
+    assert request_timing.startswith(
+        f"ollama_request_timing task_id={timing.task_id} outcome=failure client_ms="
+    )
+    prefix = f"ollama_correction task_id={timing.task_id}"
+    assert fallback == f"{prefix} outcome=fallback reason=request_failed"
+    assert cooldown == f"{prefix} outcome=skip reason=cooldown"
+    assert empty_input == f"{prefix} outcome=skip reason=empty_input"
+    assert "private-" not in caplog.text
+    assert settings.model not in caplog.text
+
+
 def test_ollama_client_raises_when_message_content_missing(monkeypatch) -> None:
     _capture_requests(monkeypatch, {"response": "legacy generate shape"})
 
@@ -108,19 +202,48 @@ def test_ollama_client_raises_when_message_content_missing(monkeypatch) -> None:
         raise AssertionError("expected LLMClientError")
 
 
-def test_ollama_client_sends_think_only_when_configured(monkeypatch) -> None:
-    captured = _capture_requests(monkeypatch, {"message": {"content": "ok"}})
+@pytest.mark.parametrize(
+    ("config_entry", "expected"),
+    [("", False), ("think = true", True), ("think = false", False), ('think = "LOW"', "low")],
+)
+def test_ollama_chat_serializes_think_from_config(tmp_path, monkeypatch, config_entry, expected):
+    path = tmp_path / "config.toml"
+    path.write_text(f"[text.llm_correction]\n{config_entry}\n", encoding="utf-8")
+    config = load_config(path)
+    settings = build_llm_settings_from_config(config, config.text.llm_correction)
 
-    OllamaClient(_settings("ollama", think="low")).correct("a")
-    OllamaClient(_settings("ollama", think="TRUE")).correct("b")
-    OllamaClient(_settings("ollama", think="false")).correct("c")
-    OllamaClient(_settings("ollama", think="  ")).correct("d")
+    def fake_urlopen(request, *, timeout):
+        assert request.selector == "/api/chat"
+        think = json.loads(request.data)["think"]
+        assert type(think) is type(expected)
+        assert think == expected
+        return BytesIO(b'{"message": {"content": "ok"}}')
 
-    payloads = [request["payload"] for request in captured]
-    assert payloads[0]["think"] == "low"
-    assert payloads[1]["think"] is True
-    assert payloads[2]["think"] is False
-    assert "think" not in payloads[3]
+    monkeypatch.setattr(llm_module, "urlopen", fake_urlopen)
+    assert settings is not None
+    assert OllamaClient(settings).correct("input") == "ok"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("<transcript>Corrected.</transcript>", "Corrected."),
+        ("<think>private-inline</think>\n<transcript>Corrected.</transcript>", "Corrected."),
+        ("private-inline</think>\nCorrected.", "Corrected."),
+        ("<think>private-inline", "Original."),
+        ("<think>private-inline</think>", "Original."),
+        ("", "Original."),
+    ],
+)
+def test_ollama_reasoning_is_excluded_from_transcript_and_logs(
+    monkeypatch, caplog, content, expected
+) -> None:
+    _capture_requests(
+        monkeypatch, {"message": {"thinking": "private-thinking", "content": content}}
+    )
+    with caplog.at_level(logging.DEBUG, logger=llm_module.__name__):
+        assert LLMPostProcessor(_settings("ollama", think=True)).apply(" Original. ") == expected
+    assert "private-" not in caplog.text
 
 
 def test_system_prompt_includes_glossary_terms(monkeypatch) -> None:
@@ -183,12 +306,15 @@ def test_lmstudio_client_correct_parses_response(monkeypatch) -> None:
     }
 
 
-def test_lmstudio_client_ignores_think_setting(monkeypatch) -> None:
-    captured = _capture_requests(monkeypatch, {"choices": [{"message": {"content": "ok"}}]})
+@pytest.mark.parametrize("think", [False, True, "low"])
+def test_lmstudio_client_ignores_think_setting(monkeypatch, think) -> None:
+    captured = _capture_requests(
+        monkeypatch, {"choices": [{"message": {"content": "ok", "reasoning_content": "private"}}]}
+    )
 
-    LMStudioClient(_settings("lmstudio", think="low")).correct("a")
+    assert LMStudioClient(_settings("lmstudio", think=think)).correct("a") == "ok"
 
-    assert "think" not in captured[0]["payload"]
+    assert set(captured[0]["payload"]) == {"model", "temperature", "messages"}
 
 
 class _RecordingClient:
@@ -307,10 +433,59 @@ def test_llm_post_processor_preflight_delegates_to_client(monkeypatch) -> None:
     assert client.preflight_calls == 1
 
 
-def test_build_llm_settings_from_config_passes_glossary_and_think() -> None:
-    from ptarmigan_flow.application.use_cases.llm_runtime import build_llm_settings_from_config
-    from ptarmigan_flow.config import AppConfig
+@pytest.mark.parametrize(
+    ("cap", "configured_timeout", "response_seconds", "output", "wait_seconds"),
+    [
+        (None, 5.0, 6.0, "dictation", 5.0),
+        (1.0, 5.0, 6.0, "dictation", 1.0),
+        (None, 5.0, 0.25, "Dictation.", 0.25),
+        (1.0, 5.0, 0.25, "Dictation.", 0.25),
+        (2.0, 0.5, 0.25, "Dictation.", 0.25),
+    ],
+)
+def test_ollama_timeout_cap_reduces_wait_to_output(
+    monkeypatch, caplog, cap, configured_timeout, response_seconds, output, wait_seconds
+) -> None:
+    clock = 0.0
+    requests = []
 
+    def mock_urlopen(request, *, timeout):
+        nonlocal clock
+        requests.append((request.get_method(), request.selector, timeout))
+        if request.get_method() == "GET":
+            return BytesIO(b'{"models": []}')
+
+        # Simulate a server that waits for generation before sending any response bytes.
+        clock += min(timeout, response_seconds)
+        if response_seconds > timeout:
+            raise URLError(TimeoutError("private-peer-details"))
+        return BytesIO(b'{"message": {"content": "Dictation."}}')
+
+    monkeypatch.setattr(llm_module, "urlopen", mock_urlopen)
+    monkeypatch.setattr(llm_module, "time", SimpleNamespace(monotonic=lambda: clock))
+    config = AppConfig()
+    config.text.llm_correction.timeout_seconds = configured_timeout
+    processor = _build_runtime_post_processor(
+        config,
+        base_processor=NoopTextPostProcessor(),
+        llm_enabled_override=True,
+        ollama_correction_timeout_seconds=cap,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger=llm_module.__name__):
+        assert processor.apply("  dictation  ") == output
+
+    assert clock == wait_seconds
+    assert requests == [
+        ("GET", "/api/tags", configured_timeout),
+        ("POST", "/api/chat", min(configured_timeout, cap or configured_timeout)),
+    ]
+    assert config.text.llm_correction.timeout_seconds == configured_timeout
+    assert ("outcome=fallback reason=timeout" in caplog.text) == (output == "dictation")
+    assert "private-peer-details" not in caplog.text
+
+
+def test_build_llm_settings_from_config_passes_glossary_and_think() -> None:
     config = AppConfig()
     config.language = "ja"
     config.text.llm_correction.glossary = ["issue", "  ", " PR "]

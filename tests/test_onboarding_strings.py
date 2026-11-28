@@ -165,6 +165,8 @@ REQUIRED_KEYS = {
     "settings_llm_model_label",
     "settings_llm_provider_label",
     "settings_llm_section_title",
+    "settings_llm_think_label",
+    "settings_llm_think_help",
     "settings_load_failed_message",
     "settings_menu",
     "settings_model_download_button",

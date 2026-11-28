@@ -8,6 +8,17 @@ from ptarmigan_flow.presentation.cli import commands
 from ptarmigan_flow.stt.model_catalog import HUB_SEARCH_BACKENDS
 
 
+def _ollama_correction_timeout(value: str) -> float:
+    error = "expected a number of seconds greater than 0 and at most 5"
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(error) from exc
+    if not 0 < seconds <= 5:
+        raise argparse.ArgumentTypeError(error)
+    return seconds
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build and return the command parser."""
     parser = argparse.ArgumentParser(description="ptarmigan-flow")
@@ -21,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_parser = subparsers.add_parser("run", help="Run background daemon")
     run_parser.add_argument("--config", default=None, help="Path to config TOML")
+    run_parser.add_argument(
+        "--ollama-correction-timeout",
+        type=_ollama_correction_timeout,
+        metavar="SECONDS",
+        help="Cap Ollama's correction socket timeout for this run (0 < seconds <= 5)",
+    )
     run_parser.set_defaults(func=commands.cmd_run)
 
     init_parser = subparsers.add_parser("init", help="Interactively edit config")

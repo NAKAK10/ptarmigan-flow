@@ -128,16 +128,21 @@ class LLMCorrectionConfig(BaseModel):
     enabled_tools: bool = False
     # Preferred spellings of terms that may appear in dictation.
     glossary: list[str] = Field(default_factory=list)
-    # Ollama "think" parameter (e.g. "low"); omitted from requests when unset.
-    think: str | None = None
+    # Ollama "think" parameter. Some models support named levels such as "low".
+    think: bool | str = False
 
     @field_validator("think", mode="before")
     @classmethod
     def _coerce_think(cls, value: Any) -> Any:
-        if isinstance(value, bool):
-            return str(value).lower()
-        if isinstance(value, str) and not value.strip():
-            return None
+        if value is None:
+            return False
+        if isinstance(value, str):
+            value = value.strip()
+            token = value.lower()
+            if token in ("", "true", "false"):
+                return token == "true"
+            if token in ("low", "medium", "high"):
+                return token
         return value
 
 
@@ -279,11 +284,10 @@ def _dump_toml(data: dict[str, Any]) -> str:
         llm_glossary = llm_correction.get("glossary") or []
         llm_glossary_items = ", ".join(_toml_string(str(term)) for term in llm_glossary)
         llm_glossary_line = f"glossary = [{llm_glossary_items}]\n"
-        llm_think = llm_correction.get("think")
-        if llm_think is None:
-            llm_think_line = ""
-        else:
-            llm_think_line = f"think = {_toml_string(str(llm_think))}\n"
+        llm_think = llm_correction.get("think", False)
+        llm_think_literal = (
+            _toml_string(llm_think) if isinstance(llm_think, str) else str(llm_think).lower()
+        )
         audio_cfg = data["audio"]
         stt_cfg = data["stt"]
         stt_vllm_cfg = stt_cfg.get("vllm", {})
@@ -340,7 +344,7 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f"enabled_tools = {str(llm_correction.get('enabled_tools', False)).lower()}\n"
             f"{llm_api_key_line}"
             f"{llm_glossary_line}"
-            f"{llm_think_line}"
+            f"think = {llm_think_literal}\n"
         )
 
 
