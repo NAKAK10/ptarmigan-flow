@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import tempfile
 import threading
@@ -15,12 +16,16 @@ from pathlib import Path
 
 import numpy as np
 
+from ptarmigan_flow._timing import active_utterance, milliseconds
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
 from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_ID, HAAS_Q4_K_ARTIFACT
 from ptarmigan_flow.stt.haas_runtime import SpeechCppRuntime
+from ptarmigan_flow.stt.haas_worker import worker_idle_seconds
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +37,7 @@ class HaasBackendSettings:
 
 
 class HaasSTTBackend(SpeechToTextBackend):
-    """One subprocess per utterance; weights are never retained between requests.
+    """Run speech.cpp per utterance by default, with optional short-lived residency.
 
     No downloads occur here. Setup supplies an exact HF snapshot filename or
     populates the pinned cache path used by default.
@@ -67,6 +72,8 @@ class HaasSTTBackend(SpeechToTextBackend):
         )
         self._post_processor = post_processor or NoopTextPostProcessor()
         self._runtime = SpeechCppRuntime()
+        self._worker_idle_seconds = worker_idle_seconds()
+        self._runtime_version = ""
         self._lock = threading.RLock()
         self._ready = False
         self._last_activity_at_monotonic: float | None = None
@@ -80,11 +87,13 @@ class HaasSTTBackend(SpeechToTextBackend):
     def _preflight(self, generation: int) -> None:
         if self._ready:
             return
-        self._runtime.check_version(generation=generation)
+        version = self._runtime.check_version(generation=generation)
+        if self._worker_idle_seconds:
+            self._runtime_version = ".".join(map(str, version))
         HAAS_Q4_K_ARTIFACT.verify_file(self._model_path)
         # Exercise layout, weights, and device initialization, discarding probe
         # text. A successful version/metadata check alone cannot establish these.
-        self._invoke(np.zeros(3200, dtype=np.float64), 16000, generation)
+        self._invoke(np.zeros(3200, dtype=np.float64), 16000, generation, preflight=True)
         self._ready = True
 
     def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
@@ -127,47 +136,107 @@ class HaasSTTBackend(SpeechToTextBackend):
             raise ValueError("Haas audio channel average overflowed") from exc
         return np.clip(mono, -1.0, 1.0)
 
-    def _invoke(self, mono: np.ndarray, sample_rate: int, generation: int) -> str:
-        pcm = (mono * 32767.0).astype("<i2")
-        padding = int(sample_rate * self._trailing_silence)
-        if padding:
-            pcm = np.concatenate((pcm, np.zeros(padding, dtype="<i2")))
-        timeout = min(60.0, max(20.0, 4.0 * len(pcm) / sample_rate + 10.0))
-        with tempfile.TemporaryDirectory(prefix="ptarmigan-haas-") as directory:
-            path = Path(directory) / "input.wav"
-            with wave.open(str(path), "wb") as wav:
-                wav.setnchannels(1)
-                wav.setsampwidth(2)
-                wav.setframerate(int(sample_rate))
-                wav.writeframes(pcm.tobytes())
-            output = self._runtime.run(
-                [
-                    "asr",
-                    str(self._model_path),
-                    "--format",
-                    "json",
-                    "--device",
-                    self._device,
-                    "--language",
-                    self._language,
-                    str(path),
-                ],
-                timeout_seconds=timeout,
-                generation=generation,
-            )
-            try:
-                result = json.loads(output)
-            except ValueError as exc:
-                raise RuntimeError("speech.cpp returned invalid transcription JSON") from exc
-            if (
-                not isinstance(result, dict)
-                or result.get("file") != str(path)
-                or not isinstance(result.get("text"), str)
-                or result.get("stop") != "complete"
-                or "error" in result
-            ):
-                raise RuntimeError("speech.cpp returned incomplete or invalid transcription output")
+    def _invoke(
+        self, mono: np.ndarray, sample_rate: int, generation: int, *, preflight: bool = False
+    ) -> str:
+        started_at = time.monotonic() if LOGGER.isEnabledFor(logging.DEBUG) else None
+        command_started_at = command_finished_at = None
+        outcome = "wav_failed"
+        one_shot = True
+        try:
+            pcm = (mono * 32767.0).astype("<i2")
+            padding = int(sample_rate * self._trailing_silence)
+            if padding:
+                pcm = np.concatenate((pcm, np.zeros(padding, dtype="<i2")))
+            timeout = min(60.0, max(20.0, 4.0 * len(pcm) / sample_rate + 10.0))
+            deadline = None
+            if not preflight and sample_rate == 16000 and self._worker_idle_seconds:
+                deadline = time.monotonic() + timeout
+                one_shot = False
+                worker_text = self._runtime.transcribe_worker(
+                    memoryview(pcm).cast("B"),
+                    model_path=self._model_path,
+                    device=self._device,
+                    language=self._language,
+                    version=self._runtime_version,
+                    idle_seconds=self._worker_idle_seconds,
+                    deadline=deadline,
+                    generation=generation,
+                )
+                if worker_text is not None:
+                    return worker_text
+                one_shot = True
+            with tempfile.TemporaryDirectory(prefix="ptarmigan-haas-") as directory:
+                path = Path(directory) / "input.wav"
+                with wave.open(str(path), "wb") as wav:
+                    wav.setnchannels(1)
+                    wav.setsampwidth(2)
+                    wav.setframerate(int(sample_rate))
+                    wav.writeframes(pcm.tobytes())
+                outcome = "command_failed"
+                if started_at is not None:
+                    command_started_at = time.monotonic()
+                try:
+                    if deadline is not None:
+                        timeout = deadline - time.monotonic()
+                        if timeout <= 0:
+                            raise RuntimeError("speech.cpp timed out before legacy inference")
+                    output = self._runtime.run(
+                        [
+                            "asr",
+                            str(self._model_path),
+                            "--format",
+                            "json",
+                            "--device",
+                            self._device,
+                            "--language",
+                            self._language,
+                            str(path),
+                        ],
+                        timeout_seconds=timeout,
+                        generation=generation,
+                    )
+                finally:
+                    if command_started_at is not None:
+                        command_finished_at = time.monotonic()
+                outcome = "response_failed"
+                try:
+                    result = json.loads(output)
+                except ValueError as exc:
+                    raise RuntimeError("speech.cpp returned invalid transcription JSON") from exc
+                if (
+                    not isinstance(result, dict)
+                    or result.get("file") != str(path)
+                    or not isinstance(result.get("text"), str)
+                    or result.get("stop") != "complete"
+                    or "error" in result
+                ):
+                    raise RuntimeError(
+                        "speech.cpp returned incomplete or invalid transcription output"
+                    )
+            outcome = "ok"
             return result["text"]
+        finally:
+            if one_shot and started_at is not None:
+                # runtime.run includes process setup, wait, output read, and reaping.
+                wav_finished_at = (
+                    time.monotonic() if command_started_at is None else command_started_at
+                )
+                command_seconds = (
+                    command_finished_at - command_started_at
+                    if command_started_at is not None and command_finished_at is not None
+                    else None
+                )
+                timing = active_utterance.get()
+                LOGGER.debug(
+                    "haas_timing task_id=%s operation=%s outcome=%s "
+                    "wav_prepare_ms=%s command_ms=%s",
+                    timing.task_id if timing is not None else "-",
+                    "preflight" if preflight else "transcribe",
+                    outcome,
+                    milliseconds(wav_finished_at - started_at),
+                    milliseconds(command_seconds),
+                )
 
     def transcribe_stream(self, audio: np.ndarray, sample_rate: int) -> Iterator[str]:
         text = self.transcribe(audio, sample_rate)

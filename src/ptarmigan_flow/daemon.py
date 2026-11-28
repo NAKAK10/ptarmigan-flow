@@ -8,10 +8,13 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import numpy as np
 
+from ptarmigan_flow._timing import TimedPostProcessor, UtteranceTiming, active_utterance
 from ptarmigan_flow.activity_indicator import create_activity_indicator
 from ptarmigan_flow.audio_recorder import AudioRecorder
 from ptarmigan_flow.config import AppConfig
@@ -52,6 +55,7 @@ _MAIN_LOOP_ACTIVE_SLEEP_SECONDS = 0.05
 class _QueuedAudio:
     audio: np.ndarray
     emitted_prefix: str = ""
+    timing: UtteranceTiming | None = None
 
 
 class PtarmiganFlowDaemon:
@@ -100,7 +104,7 @@ class PtarmiganFlowDaemon:
         )
         self.transcriber: SpeechToTextPort = create_runtime_stt_backend(
             config,
-            post_processor=post_processor,
+            post_processor=TimedPostProcessor(post_processor) if post_processor else None,
         )
         supports_realtime_input = getattr(self.transcriber, "supports_realtime_input", None)
         self._supports_realtime_input = bool(
@@ -333,12 +337,13 @@ class PtarmiganFlowDaemon:
     def _on_hotkey_up(self) -> None:
         if self._stop_event.is_set() or not self.recorder.is_recording:
             return
+        timing = UtteranceTiming(time.monotonic()) if LOGGER.isEnabledFor(logging.DEBUG) else None
         with self._state_lock:
             self._hotkey_not_pressed_since_monotonic = None
 
         release_tail_seconds = self._effective_release_tail_seconds()
         if release_tail_seconds <= 0.0:
-            self._stop_recording_and_queue_audio(reason="hotkey-release")
+            self._stop_recording_and_queue_audio(reason="hotkey-release", timing=timing)
             return
 
         with self._state_lock:
@@ -348,7 +353,7 @@ class PtarmiganFlowDaemon:
             timer = threading.Timer(
                 release_tail_seconds,
                 self._on_delayed_stop_timer,
-                args=(stop_id,),
+                args=(stop_id, timing),
             )
             timer.daemon = True
             self._pending_stop_id = stop_id
@@ -386,13 +391,13 @@ class PtarmiganFlowDaemon:
         timer.cancel()
         return True
 
-    def _on_delayed_stop_timer(self, stop_id: int) -> None:
+    def _on_delayed_stop_timer(self, stop_id: int, timing: UtteranceTiming | None) -> None:
         with self._state_lock:
             if self._pending_stop_id != stop_id:
                 return
             self._pending_stop_id = None
             self._pending_stop_timer = None
-        self._stop_recording_and_queue_audio(reason="delayed-hotkey-release")
+        self._stop_recording_and_queue_audio(reason="delayed-hotkey-release", timing=timing)
 
     def _live_input_enabled(self) -> bool:
         return self._enable_streaming and self._supports_realtime_input
@@ -415,10 +420,14 @@ class PtarmiganFlowDaemon:
 
     def _drop_pending_final_audio(self, *, age_seconds: float, reason: str | None) -> None:
         with self._state_lock:
-            if self._pending_final_audio is None:
+            item = self._pending_final_audio
+            if item is None:
                 return
             self._clear_pending_final_audio_locked()
             transcription_in_progress = self._transcription_in_progress
+        if item.timing is not None:
+            item.timing.add_deferred_time(age_seconds)
+            item.timing.log(LOGGER, "deferred_timeout")
         LOGGER.warning(
             "Dropping pending final transcription after %.2fs waiting for live input lock (%s)",
             age_seconds,
@@ -431,9 +440,13 @@ class PtarmiganFlowDaemon:
         ):
             self._hide_activity_indicator()
 
-    def _stop_recording_and_queue_audio(self, *, reason: str) -> None:
+    def _stop_recording_and_queue_audio(
+        self, *, reason: str, timing: UtteranceTiming | None = None
+    ) -> None:
         if self._stop_event.is_set() or not self.recorder.is_recording:
             return
+        if timing is None and LOGGER.isEnabledFor(logging.DEBUG):
+            timing = UtteranceTiming(time.monotonic())
 
         emitted_prefix = ""
         defer_final_transcription = False
@@ -441,7 +454,12 @@ class PtarmiganFlowDaemon:
             if self._live_input_enabled():
                 self._live_stop_requested = True
 
+        # The release tail has elapsed and audio callbacks can drain during this wait.
+        drain_started_at = time.monotonic()
         lock_acquired = self._live_input_lock.acquire(timeout=_LIVE_INPUT_STOP_LOCK_TIMEOUT_SECONDS)
+        if timing is not None:
+            timing.stop_lock_started_at = drain_started_at
+            timing.stop_lock_seconds = time.monotonic() - drain_started_at
         if not lock_acquired:
             warmup_running = self._keydown_warmup_thread_running()
             if warmup_running and not self._live_input_enabled():
@@ -456,8 +474,13 @@ class PtarmiganFlowDaemon:
                     reason,
                 )
             defer_final_transcription = True
+        recorder_stop_started_at = time.monotonic() if timing is not None else None
         try:
-            audio = self.recorder.stop()
+            try:
+                audio = self.recorder.stop(drain_started_at=drain_started_at)
+            finally:
+                if timing is not None and recorder_stop_started_at is not None:
+                    timing.recorder_stop_seconds = time.monotonic() - recorder_stop_started_at
         except Exception:
             LOGGER.exception("Failed to stop recording (%s)", reason)
             try:
@@ -469,6 +492,8 @@ class PtarmiganFlowDaemon:
                     exc_info=True,
                 )
             self._hide_activity_indicator()
+            if timing is not None:
+                timing.log(LOGGER, "recorder_stop_failed")
             return
         finally:
             with self._state_lock:
@@ -485,6 +510,8 @@ class PtarmiganFlowDaemon:
         if audio.size == 0:
             LOGGER.info("Skipped empty audio capture (%s)", reason)
             self._hide_activity_indicator()
+            if timing is not None:
+                timing.log(LOGGER, "empty_audio")
             return
 
         if emitted_prefix:
@@ -492,7 +519,7 @@ class PtarmiganFlowDaemon:
                 "Captured live emitted prefix before queueing final transcription (%s chars)",
                 len(emitted_prefix),
             )
-        item = _QueuedAudio(audio=audio, emitted_prefix=emitted_prefix)
+        item = _QueuedAudio(audio=audio, emitted_prefix=emitted_prefix, timing=timing)
         if defer_final_transcription:
             self._defer_final_audio(item, reason=reason)
             self._show_processing_indicator()
@@ -501,9 +528,14 @@ class PtarmiganFlowDaemon:
                 reason,
             )
             return
-        self._audio_queue.put(item)
+        self._queue_final_audio(item)
         self._show_processing_indicator()
         LOGGER.info("Queued audio for transcription (%s)", reason)
+
+    def _queue_final_audio(self, item: _QueuedAudio, deferred_since: float | None = None) -> None:
+        if item.timing is not None:
+            item.timing.mark_queued(deferred_since)
+        self._audio_queue.put(item)
 
     def _flush_pending_final_audio_if_ready(self) -> None:
         now = time.monotonic()
@@ -526,13 +558,14 @@ class PtarmiganFlowDaemon:
                 reason = self._pending_final_audio_reason
                 if item is None:
                     return
+                created_at = self._pending_final_audio_created_at_monotonic
                 self._clear_pending_final_audio_locked()
             queue_reason = reason or "deferred-final-transcription"
             LOGGER.info(
                 "Live input lock released; queueing deferred final transcription (%s)",
                 queue_reason,
             )
-            self._audio_queue.put(item)
+            self._queue_final_audio(item, deferred_since=created_at)
             LOGGER.info("Queued audio for transcription (%s)", queue_reason)
         finally:
             self._live_input_lock.release()
@@ -599,12 +632,21 @@ class PtarmiganFlowDaemon:
             except queue.Empty:
                 continue
 
+            timing = item.timing
+            if timing is not None and timing.queued_at is not None:
+                waited = time.monotonic() - timing.queued_at
+                timing.queued_seconds = (timing.queued_seconds or 0.0) + waited
             with self._state_lock:
                 self._transcription_in_progress = True
             self._show_processing_indicator()
+            lock_started_at = time.monotonic() if timing is not None else None
             lock_acquired = self._live_input_lock.acquire(
                 timeout=_WORKER_LIVE_INPUT_LOCK_TIMEOUT_SECONDS
             )
+            if timing is not None and lock_started_at is not None:
+                waited = time.monotonic() - lock_started_at
+                timing.worker_lock_seconds = (timing.worker_lock_seconds or 0.0) + waited
+            outcome = "failed"
             try:
                 if not lock_acquired:
                     self._defer_final_audio(item, reason="worker-live-lock-timeout")
@@ -613,50 +655,19 @@ class PtarmiganFlowDaemon:
                         "deferring final transcription"
                     )
                 else:
-                    # Serialize transcriber access with live input tick
-                    # to avoid concurrent GPU execution.
-                    audio = item.audio
-                    if self._enable_streaming:
-                        # Live input already emitted partial text while key was held.
-                        # Use one final transcript after release
-                        # to avoid re-emitting duplicated chunks.
-                        if item.emitted_prefix:
-                            text = self.transcriber.transcribe(audio, self.config.audio.sample_rate)
-                            if text:
-                                delta = self._append_only_delta(item.emitted_prefix, text)
-                                if delta:
-                                    self.injector.inject(delta)
-                                else:
-                                    LOGGER.info("Transcription result was empty")
-                            else:
-                                LOGGER.info("Transcription result was empty")
+                    # Serialize transcriber access with live input to avoid concurrent GPU work.
+                    token = active_utterance.set(timing)
+                    try:
+                        self._transcribe_final_audio(item)
+                    finally:
+                        active_utterance.reset(token)
+                    if timing is not None:
+                        if timing.output_done_at is not None:
+                            outcome = "output_completed"
+                        elif timing.first_result_at is not None:
+                            outcome = "no_output"
                         else:
-                            emitted = item.emitted_prefix
-                            last_injected_delta = ""
-                            for update in self.transcriber.transcribe_stream(
-                                audio, self.config.audio.sample_rate
-                            ):
-                                delta = self._append_only_delta(emitted, update)
-                                if not delta:
-                                    continue
-                                if delta == last_injected_delta:
-                                    LOGGER.debug("Skipping duplicate streaming delta")
-                                    continue
-                                self.injector.inject(delta)
-                                emitted += delta
-                                last_injected_delta = delta
-                            if not emitted.strip():
-                                LOGGER.info("Transcription result was empty")
-                    else:
-                        text = self.transcriber.transcribe(audio, self.config.audio.sample_rate)
-                        if text:
-                            delta = self._append_only_delta(item.emitted_prefix, text)
-                            if delta:
-                                self.injector.inject(delta)
-                            else:
-                                LOGGER.info("Transcription result was empty")
-                        else:
-                            LOGGER.info("Transcription result was empty")
+                            outcome = "no_result"
             except RecoverableSpeechToTextError as exc:
                 self._record_recoverable_stt_failure(exc)
             except Exception:
@@ -667,6 +678,8 @@ class PtarmiganFlowDaemon:
                 with self._state_lock:
                     self._transcription_in_progress = False
                     pending_final_audio = self._pending_final_audio
+                if lock_acquired and timing is not None:
+                    timing.log(LOGGER, outcome)
                 self._audio_queue.task_done()
                 if (
                     self._audio_queue.empty()
@@ -674,6 +687,77 @@ class PtarmiganFlowDaemon:
                     and pending_final_audio is None
                 ):
                     self._hide_activity_indicator()
+
+    def _transcribe_final_audio(self, item: _QueuedAudio) -> None:
+        timing = item.timing
+        emitted = item.emitted_prefix
+        # Live input already emitted partial text while the key was held. Compare
+        # one final transcript against it to avoid re-emitting duplicated chunks.
+        if not self._enable_streaming or emitted:
+            with timing.stt_step() if timing is not None else nullcontext():
+                text = self.transcriber.transcribe(item.audio, self.config.audio.sample_rate)
+            if timing is not None:
+                timing.stt_done_at = timing.stt_step_finished_at
+                if text:
+                    timing.mark_result(timing.stt_done_at)
+            delta = self._append_only_delta(emitted, text) if text else ""
+            if delta:
+                self._inject_final_output(delta, timing)
+            else:
+                LOGGER.info("Transcription result was empty")
+            return
+
+        last_injected_delta = ""
+        for update in self._final_stream_updates(item):
+            delta = self._append_only_delta(emitted, update)
+            if not delta:
+                continue
+            if delta == last_injected_delta:
+                LOGGER.debug("Skipping duplicate streaming delta")
+                continue
+            self._inject_final_output(delta, timing)
+            emitted += delta
+            last_injected_delta = delta
+        if not emitted.strip():
+            LOGGER.info("Transcription result was empty")
+
+    def _final_stream_updates(self, item: _QueuedAudio) -> Iterator[str]:
+        timing = item.timing
+        if timing is None:
+            yield from self.transcriber.transcribe_stream(item.audio, self.config.audio.sample_rate)
+            return
+        with timing.stt_step():
+            updates = iter(
+                self.transcriber.transcribe_stream(item.audio, self.config.audio.sample_rate)
+            )
+        # Step the iterator separately from each injection so typing time does
+        # not get counted as transcription time between yielded updates.
+        while True:
+            try:
+                with timing.stt_step():
+                    update = next(updates)
+            except StopIteration:
+                timing.stt_done_at = timing.stt_step_finished_at
+                return
+            if update:
+                timing.mark_result(timing.stt_step_finished_at)
+            yield update
+
+    def _inject_final_output(self, text: str, timing: UtteranceTiming | None) -> None:
+        if timing is None:
+            self.injector.inject(text)
+            return
+        started_at = time.monotonic()
+        completed = False
+        try:
+            completed = self.injector.inject(text)
+        finally:
+            finished_at = time.monotonic()
+            timing.output_seconds = (timing.output_seconds or 0.0) + (finished_at - started_at)
+            if completed:
+                if timing.first_output_done_at is None:
+                    timing.first_output_done_at = finished_at
+                timing.output_done_at = finished_at
 
     @staticmethod
     def _append_only_delta(previous: str, current: str) -> str:

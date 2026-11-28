@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
 import time
-import wave
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -110,18 +107,11 @@ class MLXWhisperSTTBackend(SpeechToTextBackend):
 
     def _invoke_transcribe(self, audio: np.ndarray, *, sample_rate: int) -> object:
         mlx_whisper = self._ensure_dependency()
-        wav_path = self._prepare_temp_wav(audio, sample_rate=sample_rate)
-        try:
-            return mlx_whisper.transcribe(
-                wav_path,
-                path_or_hf_repo=self._resolved_model_id,
-                language=self._settings.language,
-            )
-        finally:
-            try:
-                os.unlink(wav_path)
-            except OSError:
-                pass
+        return mlx_whisper.transcribe(
+            self._prepare_waveform(audio, sample_rate=sample_rate),
+            path_or_hf_repo=self._resolved_model_id,
+            language=self._settings.language,
+        )
 
     @staticmethod
     def _extract_text(result: object) -> str:
@@ -134,21 +124,16 @@ class MLXWhisperSTTBackend(SpeechToTextBackend):
             return result
         return ""
 
-    def _prepare_temp_wav(self, audio: np.ndarray, *, sample_rate: int) -> str:
+    def _prepare_waveform(self, audio: np.ndarray, *, sample_rate: int) -> np.ndarray:
         mono = self._to_mono_float32(audio)
         mono = self._append_trailing_silence(mono, sample_rate=sample_rate)
         if sample_rate != _TARGET_SAMPLE_RATE:
             mono = self._resample_linear(mono, src_rate=sample_rate, dst_rate=_TARGET_SAMPLE_RATE)
+        # Match the int16 WAV round-trip and mlx_whisper.audio.load_audio scaling.
         pcm16 = (np.clip(mono, -1.0, 1.0) * 32767.0).astype(np.int16)
-
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp:
-            path = temp.name
-        with wave.open(path, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(_TARGET_SAMPLE_RATE)
-            wav_file.writeframes(pcm16.tobytes())
-        return path
+        waveform = pcm16.ravel().astype(np.float32)
+        waveform /= 32768.0
+        return waveform
 
     @staticmethod
     def _to_mono_float32(audio: np.ndarray) -> np.ndarray:

@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
+from ptarmigan_flow._timing import active_utterance, milliseconds
+from ptarmigan_flow.stt.haas_worker import WorkerError, WorkerStream, check_idle_stream
 from ptarmigan_flow.stt.speech_cpp_installer import _managed_speech_cpp_executable
 
+LOGGER = logging.getLogger(__name__)
 SPEECH_CPP_PATH_ENV = "PTARMIGAN_FLOW_SPEECH_CPP_PATH"
 MIN_SPEECH_CPP_VERSION = (0, 9, 4)
 _VERSION_TIMEOUT_SECONDS = 5.0
+_WORKER_STARTUP_TIMEOUT_SECONDS = 5.0
 _REAP_TIMEOUT_SECONDS = 2.0
 _MAX_STDOUT_BYTES = 1024 * 1024
 _MAX_DIAGNOSTIC_BYTES = 2000
@@ -74,13 +82,19 @@ class SpeechCppRuntime:
 
     A generation spans all steps of a backend request, so cancellation between
     version checking and inference cannot accidentally start another process.
-    stdout/stderr use temporary files to avoid pipe deadlocks and unbounded RAM.
+    One-shot stdout/stderr use temporary files. The worker uses a bounded,
+    deadline-driven stream and a timer scheduled only between recognitions.
     """
 
     def __init__(self, *, executable: Path | None = None) -> None:
         self._lock = threading.Lock()
         self._request_lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
+        self._worker_socket: socket.socket | None = None
+        self._worker_disabled = False
+        self._worker_idle_timer: threading.Timer | None = None
+        self._worker_idle_deadline: float | None = None
+        self._worker_request_id = 0
         self._executable = executable
         self._generation = 0
         self._closed = False
@@ -109,8 +123,14 @@ class SpeechCppRuntime:
 
     def cancel(self) -> None:
         """Cancel active and intervening work; a later request may start afresh."""
+        self._cancel("cancelled")
+
+    def _cancel(self, reason: str) -> None:
         with self._lock:
             self._generation += 1
+            if self._worker_socket is not None:
+                self._stop_worker_locked(reason)
+                return
             process = self._process
         if process is not None:
             self._kill_and_reap(process)
@@ -122,12 +142,213 @@ class SpeechCppRuntime:
         """Permanently close this runtime and reap any active child."""
         with self._lock:
             self._closed = True
-        self.cancel()
+        self._cancel("shutdown")
 
     def check_version(self, *, generation: int) -> tuple[int, int, int]:
         return parse_speech_version(
             self.run(["--version"], timeout_seconds=_VERSION_TIMEOUT_SECONDS, generation=generation)
         )
+
+    def _start_worker_locked(self, model_path: Path, device: str, language: str) -> None:
+        # Preflight has already resolved and checked this exact executable.
+        assert self._executable is not None
+        if self._process is not None:
+            raise RuntimeError("Previous speech.cpp process has not exited; close and retry")
+        try:
+            connection, child = socket.socketpair()
+            with child:
+                try:
+                    self._process = subprocess.Popen(
+                        [
+                            str(self._executable),
+                            "worker",
+                            str(model_path),
+                            "--device",
+                            device,
+                            "--language",
+                            language,
+                            "--no-warmup",
+                        ],
+                        stdin=child,
+                        stdout=child,
+                        stderr=subprocess.DEVNULL,
+                        env=dict(os.environ, SPEECH_NO_UPDATE_CHECK="1", NO_COLOR="1"),
+                        shell=False,
+                        start_new_session=True,
+                    )
+                except BaseException:
+                    connection.close()
+                    raise
+                self._worker_socket = connection
+        except OSError:
+            raise WorkerError("launch_failed") from None
+
+    def _cancel_worker_timer_locked(self) -> None:
+        if self._worker_idle_timer is not None:
+            self._worker_idle_timer.cancel()
+            self._worker_idle_timer = None
+            self._worker_idle_deadline = None
+
+    def _stop_worker_locked(self, reason: str) -> None:
+        self._cancel_worker_timer_locked()
+        connection = self._worker_socket
+        process = self._process
+        assert connection is not None and process is not None
+        # Wake a request blocked on its own duplicate without closing its fd.
+        with suppress(OSError):
+            connection.shutdown(socket.SHUT_RDWR)
+        connection.close()
+        try:
+            # Signal the private process group before reaping its leader. If the
+            # executable is a wrapper, its children may still hold the stream.
+            if process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    # macOS can deny the group signal after the leader has exited.
+                    # Always check and reap the direct child in that case as well.
+                    if process.poll() is None:
+                        LOGGER.debug(
+                            "haas_worker_lifecycle event=group_signal_denied reason=%s", reason
+                        )
+            self._kill_and_reap(process)
+        except (OSError, RuntimeError):
+            LOGGER.debug("haas_worker_lifecycle event=reap_failed reason=%s", reason)
+            raise RuntimeError("Could not terminate and reap speech.cpp worker") from None
+        self._worker_socket = None
+        self._process = None
+        LOGGER.debug("haas_worker_lifecycle event=reaped reason=%s", reason)
+
+    def _arm_worker_timer_locked(self, idle_seconds: int, finished_at: float) -> None:
+        def expire() -> None:
+            with self._lock:
+                # A cancelled callback may have already entered expire().
+                if self._worker_idle_timer is timer:
+                    with suppress(OSError, RuntimeError):  # Keep ownership on a failed reap.
+                        self._stop_worker_locked("idle_timeout")
+
+        deadline = finished_at + idle_seconds
+        timer = threading.Timer(max(0.0, deadline - time.monotonic()), expire)
+        timer.daemon = True
+        self._worker_idle_timer = timer
+        self._worker_idle_deadline = deadline
+        timer.start()
+
+    def _take_idle_worker_locked(self) -> None:
+        if self._worker_socket is None:
+            return
+        deadline = self._worker_idle_deadline
+        if deadline is None or time.monotonic() >= deadline:
+            self._stop_worker_locked("idle_timeout")
+            return
+        try:
+            check_idle_stream(self._worker_socket)
+        except WorkerError as exc:
+            self._stop_worker_locked(exc.reason)
+            if exc.reason == "protocol_failure":
+                self._worker_disabled = True
+        else:
+            self._cancel_worker_timer_locked()
+
+    def transcribe_worker(
+        self,
+        pcm: memoryview,
+        *,
+        model_path: Path,
+        device: str,
+        language: str,
+        version: str,
+        idle_seconds: int,
+        deadline: float,
+        generation: int,
+    ) -> str | None:
+        """Return None only when legacy inference is safe (no audio sent)."""
+        with self._request_lock:
+            started_at = time.monotonic()
+            request_started_at = finished_at = None
+            connection = None
+            mode = "cold"
+            outcome = "failed"
+            try:
+                with self._lock:
+                    self._check_generation(generation)
+                    if self._worker_disabled:
+                        return None
+                    self._take_idle_worker_locked()
+                    if self._worker_disabled:
+                        return None
+                    if self._worker_socket is None:
+                        self._start_worker_locked(model_path, device, language)
+                    else:
+                        mode = "warm"
+                    connection = self._worker_socket
+                    assert connection is not None
+                    request_id = str(self._worker_request_id)
+                    self._worker_request_id += 1
+                    try:
+                        stream_socket = connection.dup()
+                    except OSError:
+                        raise WorkerError("stream_closed") from None
+                with stream_socket:
+                    stream = WorkerStream(stream_socket)
+                    if mode == "cold":
+                        stream.handshake(
+                            deadline=min(deadline, started_at + _WORKER_STARTUP_TIMEOUT_SECONDS),
+                            version=version,
+                            device=device,
+                            language=language,
+                        )
+                    request_started_at = time.monotonic()
+                    transcript = stream.transcribe(pcm, request_id=request_id, deadline=deadline)
+                    finished_at = time.monotonic()
+                with self._lock:
+                    self._check_generation(generation)
+                    self._arm_worker_timer_locked(idle_seconds, finished_at)
+                    outcome = "ok"
+                return transcript
+            except WorkerError as exc:
+                with self._lock:
+                    outcome = "cancelled"
+                    self._check_generation(generation)
+                    outcome = exc.reason
+                    startup_failed = mode == "cold" and request_started_at is None
+                    if startup_failed or exc.reason == "protocol_failure":
+                        self._worker_disabled = True
+                    if startup_failed:
+                        return None
+                raise
+            except SpeechCppCancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                measured_at = finished_at if finished_at is not None else time.monotonic()
+                if connection is not None and outcome != "ok":
+                    with self._lock:
+                        if self._worker_socket is connection:
+                            self._stop_worker_locked(outcome)
+                if LOGGER.isEnabledFor(logging.DEBUG) and (
+                    connection is not None or (outcome == "launch_failed")
+                ):
+                    timing = active_utterance.get()
+                    LOGGER.debug(
+                        "haas_worker_timing task_id=%s worker=%s outcome=%s "
+                        "startup_ms=%s request_ms=%s",
+                        timing.task_id if timing is not None else "-",
+                        mode,
+                        outcome,
+                        milliseconds(
+                            (request_started_at or measured_at) - started_at
+                            if mode == "cold"
+                            else None
+                        ),
+                        milliseconds(
+                            measured_at - request_started_at
+                            if request_started_at is not None
+                            else None
+                        ),
+                    )
 
     def run(
         self,
@@ -149,6 +370,8 @@ class SpeechCppRuntime:
                 self._check_generation(generation)
                 if cancel_event is not None and cancel_event.is_set():
                     raise SpeechCppCancelledError("speech.cpp request cancelled")
+                if self._worker_socket is not None:
+                    self._stop_worker_locked("one_shot")
                 if self._process is not None:
                     raise RuntimeError(
                         "Previous speech.cpp process has not exited; close and retry"

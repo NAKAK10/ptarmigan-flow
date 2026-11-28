@@ -109,14 +109,11 @@ checked; the GUI uses its existing download/progress flow before startup.
 
 ## Latency and recording limits
 
-Each utterance starts a fresh process and reloads the weights. Loading and
+By default, each utterance starts a fresh process and reloads the weights. Loading and
 initialization add overhead on every utterance, but this is not necessarily the
 full initial cold-start penalty: OS file caches and runtime/driver caches can make
-later invocations substantially faster. The adapter retains no model in its own
-process and does not claim to keep the model warm. It returns one final transcript
-after release;
-streaming input, a persistent worker and custom vocabulary are not implemented.
-Preflight also runs a separate short probe whose text is discarded.
+later invocations substantially faster. The adapter returns one final transcript
+after release. Preflight runs a separate short probe and discards its text.
 
 In a limited local smoke on an M3 with 16 GB RAM, speech.cpp 0.10.1 and the
 pinned Q4_K model recognized the same synthesized Japanese utterance exactly in
@@ -143,3 +140,33 @@ incomplete results, and malformed output are errors; partial text is not pasted.
 Stopping voice input cancels the owned process and cleans up its temporary WAV.
 Actual end-to-end latency and recognition quality depend on the machine and audio;
 no benchmark result is promised by this integration.
+
+### Experimental resident worker
+
+With Haas already selected and installed, start a CLI trial with a 30-second
+idle limit:
+
+```sh
+PFLOW_HAAS_WORKER_IDLE_SECONDS=30 pflow run
+```
+
+The variable accepts whole seconds from 1 through 120. Unset, `0`, or invalid
+values use the standard per-utterance process. The first eligible recording
+starts a worker after the normal one-shot preflight. Later 16 kHz recordings
+reuse its loaded model while the worker is resident. The idle limit starts
+again after each completed recognition. At expiry the worker exits and the
+next eligible recording starts a fresh process. Its model can occupy RAM or
+GPU memory during this interval.
+
+The worker requires a compatible speech.cpp protocol-4 handshake. If startup
+fails, the CLI uses one-shot inference with the same runtime, language and
+device for the rest of the session. Other input rates use one-shot inference.
+After audio goes to the worker, a timeout or bad response fails that utterance
+and shuts down the worker. A protocol violation also disables the worker for
+the rest of the session. Ctrl-C and SIGTERM stop and reap it.
+
+For a local comparison, DEBUG logging includes `haas_worker_timing` with
+cold startup and request durations and `haas_worker_lifecycle` with the reason
+the process was reaped. These records omit paths, audio and transcripts. CPU
+recognition was checked with synthesized audio. Metal performance and idle
+CPU and memory usage still need measurement on the trial machine.

@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import subprocess
 import threading
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from ptarmigan_flow._timing import UtteranceTiming, active_utterance
 from ptarmigan_flow.stt import haas, haas_runtime
 from ptarmigan_flow.stt.haas import HaasBackendSettings, HaasSTTBackend
 
@@ -258,6 +261,101 @@ def test_stream_yields_one_final_update(fixture_model, speech) -> None:
     backend = _backend(fixture_model, processor=processor)
     assert list(backend.transcribe_stream(np.zeros(16), 16000)) == ["post:日本語 hello"]
     assert processor.inputs == ["日本語 hello"]
+
+
+def _haas_timing_messages(caplog):
+    messages = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("haas_timing "):
+            assert record.levelno == logging.DEBUG
+            assert record.exc_info is None and record.stack_info is None
+            messages.append(message)
+    return messages
+
+
+def test_debug_haas_timing_splits_wav_and_command_for_cold_request(
+    fixture_model, speech, monkeypatch, caplog
+):
+    clock = SimpleNamespace(now=100.0)
+    original_open = wave.open
+
+    def open_wave(path, mode):
+        if mode == "wb":
+            clock.now += 0.04
+        return original_open(path, mode)
+
+    def popen(argv, **kwargs):
+        if argv[1] == "--version":
+            clock.now += 0.10
+            return speech.popen(argv, **kwargs)
+        clock.now += 0.08
+        process = speech.popen(argv, **kwargs)
+        original_wait = process.wait
+
+        def wait(*, timeout):
+            if process.returncode is None:
+                clock.now += 0.72
+            return original_wait(timeout=timeout)
+
+        process.wait = wait
+        return process
+
+    monkeypatch.setattr(haas, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(haas.wave, "open", open_wave)
+    monkeypatch.setattr(haas_runtime.subprocess, "Popen", popen)
+    caplog.set_level(logging.DEBUG, logger=haas.__name__)
+    backend = _backend(fixture_model)
+    timing = UtteranceTiming(released_at=clock.now)
+    token = active_utterance.set(timing)
+    try:
+        assert backend.transcribe(np.zeros(16), 16000) == "日本語 hello"
+    finally:
+        active_utterance.reset(token)
+
+    assert _haas_timing_messages(caplog) == [
+        f"haas_timing task_id={timing.task_id} operation=preflight outcome=ok "
+        "wav_prepare_ms=40.0 command_ms=800.0",
+        f"haas_timing task_id={timing.task_id} operation=transcribe outcome=ok "
+        "wav_prepare_ms=40.0 command_ms=800.0",
+    ]
+
+
+@pytest.mark.parametrize("outcome", ["wav_failed", "command_failed", "response_failed"])
+def test_debug_haas_failure_timing_contains_only_stage_and_durations(
+    fixture_model, speech, monkeypatch, caplog, outcome
+):
+    backend = _backend(fixture_model)
+    backend.preflight_model()
+    clock = SimpleNamespace(now=100.0)
+    original_open = wave.open
+
+    def open_wave(path, mode):
+        clock.now += 0.025
+        if outcome == "wav_failed":
+            raise OSError(f"private input path: {path}")
+        return original_open(path, mode)
+
+    def run(args, **_kwargs):
+        clock.now += 0.4
+        if outcome == "command_failed":
+            raise RuntimeError(f"private stderr and command: {args}")
+        return "private response and transcript"
+
+    monkeypatch.setattr(haas, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(haas.wave, "open", open_wave)
+    monkeypatch.setattr(backend._runtime, "run", run)
+    caplog.set_level(logging.DEBUG, logger=haas.__name__)
+    with pytest.raises((OSError, RuntimeError)):
+        backend.transcribe(np.ones(16), 16000)
+
+    command_ms = "-" if outcome == "wav_failed" else "400.0"
+    assert _haas_timing_messages(caplog) == [
+        f"haas_timing task_id=- operation=transcribe outcome={outcome} "
+        f"wav_prepare_ms=25.0 command_ms={command_ms}"
+    ]
+    assert not backend.warm_state().ready
+    _assert_temps_removed(speech)
 
 
 @pytest.mark.parametrize(
