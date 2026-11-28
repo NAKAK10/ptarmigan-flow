@@ -356,7 +356,7 @@ def _run_appkit_app() -> int:
             self._update_prepared: app_updater.PreparedUpdate | None = None
             self._update_helper_launched = False
             self._restart_scheduled = False
-            self._update_attempts = app_updater.PrepareAttempts()
+            self._update_terminated = False
             self._update_startup_timer = None
             self._update_recheck_timer = None
             # Answer to LLM correction mode=ask, kept for this app session (#38).
@@ -411,6 +411,9 @@ def _run_appkit_app() -> int:
 
         def applicationWillTerminate_(self, _notification):  # noqa: N802
             self._memory_terminated = True
+            self._update_terminated = True
+            self._cancel_startup_update_check()
+            self._cancel_update_recheck()
             self._stop_daemon_status_timer()
             self._stop_permission_timer()
             self._terminate_model_download_process()
@@ -628,19 +631,12 @@ def _run_appkit_app() -> int:
             if result is None or result.release is None or result.is_dev_build:
                 return None, None
             version = result.release.version
-            if self._update_prepare_in_progress:
-                title = strings["update_preparing_menu"].format(
-                    version=version,
-                    percent=self._update_progress or "",
-                )
-                return title.rstrip(), None
             if app_updater.classify_check_result(result) == app_updater.CHECK_OUTCOME_BLOCKED:
                 return strings["update_available_menu"].format(version=version), "installUpdate:"
-            if self._update_attempts.exhausted(version):
-                title = strings["update_unavailable_menu"].format(version=version)
-                return title, "installUpdate:"
-            # Transient: assets still uploading, a failed download or a pending recheck.
-            title = strings["update_preparing_menu"].format(version=version, percent="")
+            title = strings["update_preparing_menu"].format(
+                version=version,
+                percent=self._update_progress or "",
+            )
             return title.rstrip(), None
 
         @objc.python_method
@@ -1454,7 +1450,6 @@ def _run_appkit_app() -> int:
 
         @objc.python_method
         def _schedule_startup_update_check(self) -> None:
-            # One shot after launch, never polled.
             if not self._auto_update_supported():
                 return
             schedule_timer = (
@@ -1469,12 +1464,20 @@ def _run_appkit_app() -> int:
             )
 
         @objc.python_method
+        def _cancel_startup_update_check(self) -> None:
+            timer = self._update_startup_timer
+            self._update_startup_timer = None
+            if timer is not None:
+                timer.invalidate()
+
+        @objc.python_method
         def _schedule_update_recheck(self) -> None:
-            # A single non-repeating GitHub API check; at most one is pending (#29).
-            if self._update_recheck_timer is not None:
-                LOGGER.info("Update recheck already scheduled")
-                return
-            if not self._auto_update_supported():
+            if (
+                self._update_terminated
+                or self._update_recheck_timer is not None
+                or self._update_prepared is not None
+                or not self._auto_update_supported()
+            ):
                 return
             LOGGER.info(
                 "Update recheck scheduled in %.0f seconds",
@@ -1503,9 +1506,13 @@ def _run_appkit_app() -> int:
         @objc.python_method
         def _start_update_check(self, *, source: str) -> None:
             manual = source == "manual"
+            if self._update_terminated or self._update_prepared is not None:
+                return
             if self._update_check_in_progress or self._update_prepare_in_progress:
                 LOGGER.info("Update check (%s) skipped: another update task is running", source)
                 return
+            self._cancel_startup_update_check()
+            self._cancel_update_recheck()
             LOGGER.info("Update check started (%s)", source)
             self._update_check_in_progress = True
             self._update_status_menu()
@@ -1516,10 +1523,12 @@ def _run_appkit_app() -> int:
             )
             try:
                 thread.start()
-            except RuntimeError:
+            except RuntimeError as exc:
                 LOGGER.warning("Could not start the update check thread", exc_info=True)
-                self._update_check_in_progress = False
-                self._update_status_menu()
+                result = app_updater.UpdateCheckResult(
+                    current_version=self._current_app_version(), error=str(exc)
+                )
+                self.applyUpdateCheckResult_({"manual": manual, "result": result})
 
         @objc.python_method
         def _check_updates_in_background(self, manual: bool) -> None:
@@ -1549,6 +1558,8 @@ def _run_appkit_app() -> int:
 
         def applyUpdateCheckResult_(self, payload):  # noqa: N802
             self._update_check_in_progress = False
+            if self._update_terminated:
+                return
             try:
                 manual = bool(payload["manual"])
                 result = payload["result"]
@@ -1562,9 +1573,6 @@ def _run_appkit_app() -> int:
                 LOGGER.warning("Update check failed: %s", result.error)
             outcome = app_updater.classify_check_result(result)
             LOGGER.info("Update check outcome: %s (manual %s)", outcome, manual)
-            if manual and outcome == app_updater.CHECK_OUTCOME_PREPARE:
-                # An explicit check retries even after automatic attempts gave up.
-                self._update_attempts.reset()
             self._handle_update_check_outcome(result, outcome, manual=manual)
             self._update_status_menu()
             if manual:
@@ -1579,7 +1587,13 @@ def _run_appkit_app() -> int:
             manual: bool,
         ) -> None:
             if outcome == app_updater.CHECK_OUTCOME_RETRY:
-                self._schedule_update_recheck()
+                known_result = self._update_result
+                if (
+                    known_result is None
+                    or app_updater.classify_check_result(known_result)
+                    != app_updater.CHECK_OUTCOME_BLOCKED
+                ):
+                    self._schedule_update_recheck()
                 return
             self._cancel_update_recheck()
             if outcome != app_updater.CHECK_OUTCOME_PREPARE or result.release is None:
@@ -1593,13 +1607,6 @@ def _run_appkit_app() -> int:
                 LOGGER.info("Discarding prepared v%s for newer v%s", prepared.version, version)
                 app_updater.discard_prepared_update(prepared)
                 self._update_prepared = None
-            if self._update_attempts.exhausted(version):
-                LOGGER.warning(
-                    "Not preparing v%s: verification already failed %d times",
-                    version,
-                    self._update_attempts.verification_failures,
-                )
-                return
             self._start_update_prepare(result, manual=manual)
 
         @objc.python_method
@@ -1694,23 +1701,30 @@ def _run_appkit_app() -> int:
             *,
             manual: bool,
         ) -> None:
-            if self._update_prepare_in_progress:
+            if (
+                self._update_terminated
+                or self._update_check_in_progress
+                or self._update_prepare_in_progress
+                or self._update_prepared is not None
+            ):
                 return
             bundle = self._current_app_bundle()
-            if bundle is None or not app_updater.bundle_location_is_writable(bundle):
+            blocker = app_updater.install_blocker(
+                current_version=result.current_version,
+                frozen=bool(getattr(sys, "frozen", False)),
+                bundle_path=bundle,
+            )
+            if blocker is not None:
                 LOGGER.warning(
-                    "Update preparation not possible (bundle %s); falling back to the release page",
+                    "Update preparation blocked (%s) for bundle %s",
+                    blocker,
                     bundle,
                 )
-                self._update_result = dataclasses.replace(
-                    result,
-                    install_blocker=(
-                        app_updater.INSTALL_BLOCK_NO_BUNDLE
-                        if bundle is None
-                        else app_updater.INSTALL_BLOCK_NOT_WRITABLE
-                    ),
-                )
+                blocked_result = dataclasses.replace(result, install_blocker=blocker)
+                self._update_result = blocked_result
                 self._update_status_menu()
+                if manual:
+                    self._show_update_blocked(blocked_result)
                 return
             LOGGER.info(
                 "Update preparation started: %s -> %s (bundle %s, manual %s)",
@@ -1733,10 +1747,12 @@ def _run_appkit_app() -> int:
                 thread.start()
             except RuntimeError as exc:
                 LOGGER.warning("Could not start the update preparation thread", exc_info=True)
-                self._on_update_prepare_failed(str(exc), verification=False)
+                self._on_update_prepare_failed(str(exc))
 
         @objc.python_method
-        def _post_update_event(self, payload: dict[str, object]) -> None:
+        def _post_update_event(self, payload: dict[str, object]) -> bool:
+            if self._update_terminated:
+                return False
             try:
                 self.performSelectorOnMainThread_withObject_waitUntilDone_(
                     "applyUpdateEvent:",
@@ -1745,6 +1761,8 @@ def _run_appkit_app() -> int:
                 )
             except Exception:
                 LOGGER.exception("Could not post update event")
+                return False
+            return True
 
         @objc.python_method
         def _prepare_update_in_background(
@@ -1775,20 +1793,19 @@ def _run_appkit_app() -> int:
                 )
             except Exception as exc:
                 LOGGER.warning("Update preparation failed: %s", exc, exc_info=True)
-                self._post_update_event(
-                    {
-                        "kind": "failed",
-                        "error": str(exc),
-                        "verification": isinstance(exc, app_updater.VerificationError),
-                    }
-                )
+                self._post_update_event({"kind": "failed", "error": str(exc)})
                 return
-            self._post_update_event({"kind": "prepared", "prepared": prepared})
+            if not self._post_update_event({"kind": "prepared", "prepared": prepared}):
+                app_updater.discard_prepared_update(prepared)
 
         def applyUpdateEvent_(self, payload):  # noqa: N802
             try:
                 kind = payload["kind"]
             except Exception:
+                return
+            if self._update_terminated:
+                if kind == "prepared":
+                    app_updater.discard_prepared_update(payload["prepared"])
                 return
             if kind == "progress":
                 self._update_progress = str(payload.get("percent") or "")
@@ -1798,10 +1815,7 @@ def _run_appkit_app() -> int:
                 self._on_update_prepared(payload["prepared"])
                 return
             if kind == "failed":
-                self._on_update_prepare_failed(
-                    str(payload.get("error") or ""),
-                    verification=bool(payload.get("verification")),
-                )
+                self._on_update_prepare_failed(str(payload.get("error") or ""))
 
         @objc.python_method
         def _on_update_prepared(self, prepared: app_updater.PreparedUpdate) -> None:
@@ -1811,7 +1825,6 @@ def _run_appkit_app() -> int:
             self._update_progress = None
             self._update_prepared = prepared
             self._update_helper_launched = False
-            self._update_attempts.reset()
             self._cancel_update_recheck()
             LOGGER.info(
                 "Update v%s prepared and verified at %s; it is applied on restart or quit",
@@ -1823,33 +1836,13 @@ def _run_appkit_app() -> int:
                 self._offer_restart_to_update()
 
         @objc.python_method
-        def _on_update_prepare_failed(self, error: str, *, verification: bool) -> None:
+        def _on_update_prepare_failed(self, error: str) -> None:
             manual = self._update_prepare_manual
             self._update_prepare_in_progress = False
             self._update_prepare_manual = False
             self._update_progress = None
             self._update_bundle = None
-            result = self._update_result
-            version = result.release.version if result and result.release else None
-            if verification and version is not None:
-                failures = self._update_attempts.record_verification_failure(version)
-                LOGGER.warning(
-                    "Update v%s failed verification (%d/%d); download discarded: %s",
-                    version,
-                    failures,
-                    self._update_attempts.max_verification_failures,
-                    error,
-                )
-            else:
-                LOGGER.warning("Update preparation failed: %s", error)
-            if version is not None and self._update_attempts.exhausted(version):
-                LOGGER.warning(
-                    "Giving up automatic update to v%s; the menu offers the release page",
-                    version,
-                )
-                self._cancel_update_recheck()
-            else:
-                self._schedule_update_recheck()
+            self._schedule_update_recheck()
             self._update_status_menu()
             if manual:
                 self._show_update_failed(error)
@@ -1933,11 +1926,15 @@ def _run_appkit_app() -> int:
             if choice == 0:
                 self._restart_to_update()
 
-        def startupUpdateCheck_(self, _timer):  # noqa: N802
+        def startupUpdateCheck_(self, timer):  # noqa: N802
+            if timer is None or timer is not self._update_startup_timer:
+                return
             self._update_startup_timer = None
             self._start_update_check(source="startup")
 
-        def updateRecheck_(self, _timer):  # noqa: N802
+        def updateRecheck_(self, timer):  # noqa: N802
+            if timer is None or timer is not self._update_recheck_timer:
+                return
             self._update_recheck_timer = None
             self._start_update_check(source="recheck")
 
@@ -1959,9 +1956,6 @@ def _run_appkit_app() -> int:
             if result is None or result.release is None or self._update_prepare_in_progress:
                 return
             LOGGER.info("Update menu item selected (blocker %s)", result.install_blocker)
-            if self._update_attempts.exhausted(result.release.version):
-                self._open_release_page(result)
-                return
             if app_updater.classify_check_result(result) == app_updater.CHECK_OUTCOME_BLOCKED:
                 self._show_update_blocked(result)
 

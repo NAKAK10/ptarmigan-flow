@@ -115,7 +115,6 @@ REQUIRED_KEYS = {
     "update_checking_menu",
     "update_preparing_menu",
     "update_restart_menu",
-    "update_unavailable_menu",
     "update_up_to_date_title",
     "update_up_to_date_body",
     "update_available_title",
