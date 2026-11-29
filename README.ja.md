@@ -141,7 +141,15 @@ Hub 検索結果には `unverified Hub result`（未検証）と表示され、�
 
 `pflow config language` または `pflow init` では、説明付きで `en`、`ja`、`zh`、custom を選択できます。
 
-## LLM 補正の用語集
+## オプションの AI テキスト補正
+
+**設定 → LLM補正** または `pflow config text` から有効にできます。Ollama と LM Studio に加え、
+Codex、Claude Code、OpenCode の CLI を選択できます。OpenCode 1.19.0 には、
+OpenCode に保存済みのプロバイダー API キーと `provider/model` 形式のモデル名が必要です。
+CLI は文字起こしや用語集の内容をクラウドサービスに送信する場合があります。
+[CLI の設定手順](README.llm.md#agent-cli-correction)を参照してください。
+
+### LLM 補正の用語集
 LLM 補正で優先する表記（`[text.llm_correction].glossary`）を CLI から管理できます。
 
 ```bash

@@ -94,12 +94,13 @@ activity_indicator_size = 42
 # dictionary_path = "~/.config/ptarmigan-flow/transcription_corrections.toml"
 
 [text.llm_correction]
-# Optional LLM-based post-correction after Moonshine transcription.
+# Optional LLM-based post-correction after transcription.
 # always: enable every run
 # never: disable every run
-# ask: ask only on interactive (TTY) run; non-interactive run behaves as never
+# ask: ask in the macOS app or an interactive terminal run
 mode = "never"
-# provider = "ollama" or "lmstudio" or custom string
+# ollama, lmstudio, codex, claude-code, or opencode.
+# Agent CLIs are opt-in and may send transcripts and glossary terms to the cloud.
 provider = "ollama"
 # Ollama default: http://localhost:11434
 # LM Studio default: http://localhost:1234/v1
@@ -107,6 +108,11 @@ base_url = "http://localhost:11434"
 model = "qwen2.5:7b-instruct"
 # Clamped to [0.5, 5.0]
 timeout_seconds = 5.0
+# Install the selected CLI and set up its credentials separately.
+# Codex and Claude Code use their built-in default model with isolated settings if left blank.
+# OpenCode 1.19.0 requires provider/model and a provider API key already saved in OpenCode.
+# cli_model = ""
+# cli_timeout_seconds = 30.0  # Clamped to [0.5, 120.0]
 # Clamped to [50, 5000]
 max_input_chars = 500
 # Reserved for OpenAI-compatible servers; ignored by most local setups.

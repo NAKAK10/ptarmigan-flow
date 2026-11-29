@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ptarmigan-flow — macOSのための完全ローカル音声入力（プッシュトゥトーク）</title>
-  <meta name="description" content="キーを押して話し、離すだけ。ローカルの音声認識モデルが文字起こしして、アクティブなアプリへそのまま入力します。macOS（Apple Silicon）向けのプッシュトゥトーク音声入力。音声がMacの外に出ることはありません。">
+  <meta name="description" content="キーを押して話し、離すだけ。ローカルの音声認識モデルが文字起こしして、アクティブなアプリへそのまま入力します。macOS（Apple Silicon）向けのプッシュトゥトーク音声入力。">
   <meta property="og:title" content="ptarmigan-flow — macOSのための完全ローカル音声入力">
-  <meta property="og:description" content="キーを押して話し、離すだけ。ローカルの音声認識モデルが文字起こしして、アクティブなアプリへ入力します。音声がMacの外に出ることはありません。">
+  <meta property="og:description" content="キーを押して話し、離すだけ。ローカルの音声認識モデルが文字起こしして、アクティブなアプリへ入力します。">
   <meta property="og:image" content="https://nakak10.github.io/ptarmigan-flow/icon-512.png">
   <meta name="twitter:card" content="summary">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f7fa">
@@ -75,7 +75,7 @@
         <div class="hero-copy">
           <p class="eyebrow">macOS · Apple Silicon · 完全ローカル処理</p>
           <h1>押して話す。<br>離せば、文字に。</h1>
-          <p class="lede">ptarmigan-flow は macOS 向けのプッシュトゥトーク音声入力デーモンです。右 <strong>&#8984;</strong> キーを押している間だけ録音し、離すと<strong>ローカル</strong>の音声認識モデルが文字起こしして、アクティブなアプリへそのまま入力します。<strong>音声があなたの Mac の外へ送られることはありません。</strong></p>
+          <p class="lede">ptarmigan-flow は macOS 向けのプッシュトゥトーク音声入力デーモンです。右 <strong>&#8984;</strong> キーを押している間だけ録音し、離すと<strong>ローカル</strong>の音声認識モデルが文字起こしして、アクティブなアプリへそのまま入力します。</p>
 
           <div class="flow-strip" aria-hidden="true">
             <span class="keycap"><span class="keycap-glyph">&#8984;</span><span class="keycap-label">hold</span></span>
@@ -164,15 +164,15 @@ brew install ptarmigan-flow</code></pre>
         <div class="features">
           <div class="feature">
             <h3>ローカルで完結、プライベート</h3>
-            <p>音声認識はすべて Mac 上で実行します。クラウド送信・アカウント登録・テレメトリーはありません。このページも外部アセットを読み込みません。</p>
+            <p>内蔵の音声認識モデルは、アカウント登録なしで Mac 上で動作します。</p>
           </div>
           <div class="feature">
             <h3>選べるローカルモデル</h3>
             <p>Moonshine（tiny / base）、IBM Granite Speech（既定）、MLX 版 Whisper large-v3-turbo、Mistral Voxtral、vLLM サーバーモードに対応しています。</p>
           </div>
           <div class="feature">
-            <h3>補正もローカルで</h3>
-            <p>補正辞書で固有名詞などの誤変換を直せるほか、Ollama / LM&nbsp;Studio 経由のローカル LLM による後処理補正も利用できます。</p>
+            <h3>オプションのテキスト補正</h3>
+            <p>補正辞書、Ollama や LM&nbsp;Studio のローカル LLM、またはインストール済みの Codex、Claude Code、OpenCode を使えます。CLI を有効にすると、文字起こしや用語集の内容がクラウドサービスに送信される場合があります。</p>
           </div>
           <div class="feature">
             <h3>自然な入力方法</h3>

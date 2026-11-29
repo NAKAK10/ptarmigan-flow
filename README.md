@@ -152,7 +152,15 @@ Hub results are marked `unverified Hub result`; they keep the same `stt.model = 
 
 Use `pflow config language` or `pflow init` to select `en`, `ja`, `zh`, or a custom language code with descriptions.
 
-## LLM Correction Glossary
+## Optional AI text correction
+
+Enable correction in **Settings → LLM Correction** or with `pflow config text`. In addition
+to Ollama and LM Studio, you can opt in to Codex, Claude Code, or OpenCode. OpenCode 1.19.0
+requires a saved provider API key and an explicit `provider/model`. Agent CLIs can send
+transcripts and glossary terms to a cloud service.
+See [agent CLI setup and configuration](README.llm.md#agent-cli-correction).
+
+### LLM Correction Glossary
 Register preferred spellings for the LLM correction step (`[text.llm_correction].glossary`):
 
 ```bash

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 import shutil
 import tomllib
 from enum import Enum, StrEnum
@@ -29,6 +31,25 @@ class LLMProvider(StrEnum):
 
     OLLAMA = "ollama"
     LMSTUDIO = "lmstudio"
+    CODEX = "codex"
+    CLAUDE_CODE = "claude-code"
+    OPENCODE = "opencode"
+
+
+CLI_LLM_PROVIDERS = {
+    LLMProvider.CODEX: "Codex CLI",
+    LLMProvider.CLAUDE_CODE: "Claude Code CLI",
+    LLMProvider.OPENCODE: "OpenCode CLI",
+}
+CLI_LLM_TIMEOUT_DEFAULT = 30.0
+CLI_LLM_TIMEOUT_MIN = 0.5
+CLI_LLM_TIMEOUT_MAX = 120.0
+_OPENCODE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*")
+
+
+def is_opencode_model(value: object) -> bool:
+    """Check OpenCode's required provider/model selector."""
+    return isinstance(value, str) and _OPENCODE_MODEL.fullmatch(value.strip()) is not None
 
 
 class LLMCorrectionMode(StrEnum):
@@ -123,6 +144,8 @@ class LLMCorrectionConfig(BaseModel):
     base_url: str = "http://localhost:11434"
     model: str = "qwen2.5:7b-instruct"
     timeout_seconds: float = 5.0
+    cli_model: str = ""
+    cli_timeout_seconds: float = CLI_LLM_TIMEOUT_DEFAULT
     max_input_chars: int = 500
     api_key: str | None = None
     enabled_tools: bool = False
@@ -130,6 +153,13 @@ class LLMCorrectionConfig(BaseModel):
     glossary: list[str] = Field(default_factory=list)
     # Ollama "think" parameter (e.g. "low"); omitted from requests when unset.
     think: str | None = None
+
+    @field_validator("cli_timeout_seconds")
+    @classmethod
+    def _clamp_cli_timeout(cls, value: float) -> float:
+        if not math.isfinite(value):
+            return CLI_LLM_TIMEOUT_DEFAULT
+        return min(max(value, CLI_LLM_TIMEOUT_MIN), CLI_LLM_TIMEOUT_MAX)
 
     @field_validator("think", mode="before")
     @classmethod
@@ -271,6 +301,7 @@ def _dump_toml(data: dict[str, Any]) -> str:
         else:
             dictionary_path_line = f'dictionary_path = "{dictionary_path}"\n'
         llm_correction = data["text"].get("llm_correction", {})
+        cli_timeout = llm_correction.get("cli_timeout_seconds", CLI_LLM_TIMEOUT_DEFAULT)
         llm_api_key = llm_correction.get("api_key")
         if llm_api_key is None:
             llm_api_key_line = ""
@@ -336,6 +367,8 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f'base_url = "{llm_correction.get("base_url", "http://localhost:11434")}"\n'
             f'model = "{llm_correction.get("model", "qwen2.5:7b-instruct")}"\n'
             f"timeout_seconds = {llm_correction.get('timeout_seconds', 5.0)}\n"
+            f"cli_model = {_toml_string(llm_correction.get('cli_model', ''))}\n"
+            f"cli_timeout_seconds = {cli_timeout}\n"
             f"max_input_chars = {llm_correction.get('max_input_chars', 500)}\n"
             f"enabled_tools = {str(llm_correction.get('enabled_tools', False)).lower()}\n"
             f"{llm_api_key_line}"

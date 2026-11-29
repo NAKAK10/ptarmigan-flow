@@ -105,10 +105,13 @@ Key settings:
 - `output.mode`: `direct_typing` (clipboard non-destructive) or `clipboard_paste`.
 - `text.dictionary_path`: optional correction dictionary path.
 - `text.llm_correction.mode`: `always` / `never` / `ask`.
-- `text.llm_correction.provider`: `ollama` / `lmstudio`.
-- `text.llm_correction.base_url`: local endpoint URL.
-- `text.llm_correction.model`: model served by endpoint.
-- `text.llm_correction.timeout_seconds`: clamped to `0.5..5.0`.
+- `text.llm_correction.provider`: `ollama` / `lmstudio` / `codex` / `claude-code` / `opencode`.
+- `text.llm_correction.base_url`: endpoint URL for Ollama or LM Studio.
+- `text.llm_correction.model`: model served by the HTTP endpoint.
+- `text.llm_correction.timeout_seconds`: HTTP timeout, clamped to `0.5..5.0`, default `5.0`.
+- `text.llm_correction.cli_model`: required `provider/model` for OpenCode. Codex and Claude
+  Code accept an empty value and use the CLI’s built-in default when run with isolated settings.
+- `text.llm_correction.cli_timeout_seconds`: CLI timeout, clamped to `0.5..120.0`, default `30.0`.
 - `text.llm_correction.max_input_chars`: clamped to `50..5000`.
 - `text.llm_correction.enabled_tools`: tool-calling switch for supporting endpoints.
 - `text.llm_correction.glossary`: preferred term spellings; manage with `pflow glossary list|add|remove`.
@@ -141,6 +144,40 @@ Correction dictionary:
 - Template file: `transcription_corrections.example.toml`
 - Missing dictionary path only warns and startup continues.
 - Invalid dictionary TOML fails startup with diagnostics.
+
+## Agent CLI correction
+
+Install the selected CLI under the macOS account that runs PtarmiganFlow. Set up file-based
+CLI login or a Codex token for `codex`, and set up Claude Code credentials for `claude-code`.
+The app and LaunchAgent can have a different `PATH` and environment from an interactive shell.
+
+In **Settings → LLM Correction**, select the provider and set the mode to **Always** or
+**Ask each time**. Save and restart dictation to apply the settings. In a terminal, use
+`pflow config text` or edit `~/.config/ptarmigan-flow/config.toml` directly.
+
+```toml
+[text.llm_correction]
+mode = "ask"
+provider = "codex"  # or "claude-code"
+cli_model = ""      # use the CLI's built-in default with isolated settings
+cli_timeout_seconds = 30.0
+```
+
+For `opencode`, use [OpenCode 1.19.0](https://github.com/anomalyco/opencode/releases/tag/v1.19.0).
+Use `/connect` in OpenCode to save an API key for a built-in provider, then set `cli_model`
+to the full `provider/model` ID for that provider. Correction uses an isolated OpenCode
+configuration with that saved key. OAuth and plugin-based providers are unsupported.
+OpenCode correction is unavailable when system or managed OpenCode configuration is present.
+
+When enabled, correction gives the selected CLI up to `max_input_chars` characters of
+transcript and the configured glossary. The CLI may send that text to a cloud service. The HTTP
+settings `base_url`, `model`, `timeout_seconds`, `api_key`, `enabled_tools`, and `think`
+apply to HTTP providers. The agent CLI timeout includes process startup and correction.
+
+Agent CLIs run only when there is text to correct. When the CLI is unavailable, fails, or
+times out, PtarmiganFlow outputs the transcript from before the AI step. The selected
+provider stays the same. LLM correction defaults to `never`. When running through launchd,
+an explicit LaunchAgent LLM override takes precedence over the mode.
 
 ## Installation and Runtime Notes
 - Recommended install: `brew install ptarmigan-flow`

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 import ptarmigan_flow.text_processing.llm as llm_module
+from ptarmigan_flow import local_agents
+from ptarmigan_flow.application.use_cases.llm_runtime import build_runtime_post_processor
+from ptarmigan_flow.config import load_config
+from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor
 from ptarmigan_flow.text_processing.llm import (
     LLMClientError,
     LLMCorrectionSettings,
@@ -275,7 +281,8 @@ def test_llm_post_processor_falls_back_and_short_circuits_after_failure(monkeypa
 
     failing_client = _FailingClient()
     monkeypatch.setattr(llm_module, "_build_client", lambda _settings: failing_client)
-    monotonic_values = iter([10.0, 10.1])
+    # A slow failure still starts a full cooldown after the request returns.
+    monotonic_values = iter([10.0, 40.0, 40.1])
     monkeypatch.setattr(llm_module.time, "monotonic", lambda: next(monotonic_values))
 
     processor = LLMPostProcessor(_settings("ollama"))
@@ -321,3 +328,136 @@ def test_build_llm_settings_from_config_passes_glossary_and_think() -> None:
     assert settings is not None
     assert settings.glossary == ["issue", "PR"]
     assert settings.think == "low"
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [("codex", None), ("claude-code", None), ("opencode", "provider/model")],
+)
+def test_agent_cli_config_dispatches_after_launch_and_falls_back_on_error(
+    provider, model, tmp_path, monkeypatch, caplog
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        f"""language = "ja"
+        [text.llm_correction]
+        mode = "always"
+        provider = " {provider.upper()} "
+        cli_model = "{model or ''}"
+        glossary = ["Ptarmigan"]
+        model = "http-model"
+        timeout_seconds = 2.5
+        api_key = "http-key"
+        enabled_tools = true
+        """,
+        encoding="utf-8",
+    )
+    call_args = []
+
+    def fake_correct(**kwargs):
+        call_args.append(kwargs)
+        if len(call_args) > 1:
+            raise local_agents.LocalAgentError("Local agent timed out.")
+        return "<transcript>補正済み</transcript>"
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("CLI correction must skip preflight and HTTP requests")
+
+    monkeypatch.setattr(local_agents, "correct", fake_correct)
+    monkeypatch.setattr(LLMPostProcessor, "preflight", unexpected_call)
+    monkeypatch.setattr(llm_module, "_http_json_request", unexpected_call)
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=NoopTextPostProcessor(),
+        is_interactive_session=lambda: False,
+        prompt_llm_for_this_run=unexpected_call,
+    )
+    assert call_args == []
+    assert processor.apply("   ") == ""
+    assert call_args == []
+    assert processor.apply("  音声入力  ") == "補正済み"
+    first_call = call_args[0].copy()
+    system_prompt = first_call.pop("system_prompt")
+    assert first_call == {
+        "provider": provider,
+        "user_prompt": "<transcript>音声入力</transcript>",
+        "timeout": 30.0,
+        "model": model,
+    }
+    assert "Ptarmigan" in system_prompt
+    assert "音声入力（口述筆記）" in system_prompt
+
+    assert processor.apply("元のテキスト") == "元のテキスト"
+    assert processor.apply("次のテキスト") == "次のテキスト"
+    assert [call["provider"] for call in call_args] == [provider, provider]
+    assert "Local agent timed out." in caplog.text
+    assert "元のテキスト" not in caplog.text
+    assert "http-key" not in caplog.text
+
+
+def test_agent_cli_settings_dispatch_explicit_model_and_timeout(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[text.llm_correction]\nmode = "always"\nprovider = "opencode"\n'
+        'base_url = ""\nmodel = ""\ncli_model = " provider/vendor/model "\n'
+        'cli_timeout_seconds = 43.5\n',
+        encoding="utf-8",
+    )
+
+    def fake_correct(*, provider, system_prompt, user_prompt, timeout, model):
+        assert (provider, timeout, model) == ("opencode", 43.5, "provider/vendor/model")
+        return "Corrected text."
+
+    monkeypatch.setattr(local_agents, "correct", fake_correct)
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=NoopTextPostProcessor(),
+        is_interactive_session=lambda: False,
+        prompt_llm_for_this_run=lambda: False,
+    )
+    assert processor.apply("test") == "Corrected text."
+
+
+@pytest.mark.parametrize("model", ["", "model", "provider/", "provider//model"])
+def test_opencode_invalid_model_from_toml_never_invokes_adapter(
+    model, tmp_path, monkeypatch, caplog
+):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[text.llm_correction]\nmode = "always"\nprovider = "opencode"\n'
+        f'cli_model = "{model}"\n',
+        encoding="utf-8",
+    )
+
+    def unexpected_call(**kwargs):
+        pytest.fail("An invalid OpenCode model must never reach the adapter")
+
+    monkeypatch.setattr(local_agents, "correct", unexpected_call)
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=NoopTextPostProcessor(),
+        is_interactive_session=lambda: False,
+        prompt_llm_for_this_run=lambda: False,
+    )
+    assert processor.apply("Original text.") == "Original text."
+    assert "OpenCode requires a CLI model in provider/model format." in caplog.text
+
+
+def test_selecting_agent_provider_without_mode_keeps_correction_off(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[text.llm_correction]\nprovider = "codex"\n', encoding="utf-8")
+    monkeypatch.delenv("XPC_SERVICE_NAME", raising=False)
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("Selecting a provider without enabling correction must not run a CLI")
+
+    monkeypatch.setattr(local_agents, "correct", unexpected_call)
+    base = NoopTextPostProcessor()
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=base,
+        is_interactive_session=lambda: True,
+        prompt_llm_for_this_run=unexpected_call,
+    )
+    assert processor is base
+    assert processor.apply("raw") == "raw"

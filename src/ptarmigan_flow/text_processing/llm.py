@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
+from ptarmigan_flow.config import CLI_LLM_PROVIDERS, LLMProvider, is_opencode_model
 from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 
@@ -73,7 +74,7 @@ _DEFAULT_GLOSSARY_TEMPLATE = (
 
 
 class LLMClientError(RuntimeError):
-    """Raised when the LLM endpoint cannot provide a usable response."""
+    """Raised when the LLM provider cannot provide a usable response."""
 
 
 @dataclass(slots=True)
@@ -311,6 +312,33 @@ class LMStudioClient:
         raise LLMClientError("LM Studio response is missing output text")
 
 
+class AgentCLIClient:
+    def __init__(self, settings: LLMCorrectionSettings) -> None:
+        self._settings = settings
+        self._system_instruction = _build_system_instruction(settings.language, settings.glossary)
+
+    def preflight(self) -> None:
+        """Defer CLI discovery and authentication to the first correction."""
+
+    def correct(self, text: str) -> str:
+        from ptarmigan_flow.local_agents import LocalAgentError, correct
+
+        provider = self._settings.provider.strip().lower()
+        if provider == LLMProvider.OPENCODE and not is_opencode_model(self._settings.model):
+            raise LLMClientError("OpenCode requires a CLI model in provider/model format.")
+        try:
+            result = correct(
+                provider=provider,
+                system_prompt=self._system_instruction,
+                user_prompt=_wrap_transcript(text),
+                timeout=self._settings.timeout_seconds,
+                model=self._settings.model or None,
+            )
+        except LocalAgentError as exc:
+            raise LLMClientError(str(exc)) from None
+        return _strip_transcript_tags(result)
+
+
 def _split_for_correction(text: str, max_input_chars: int) -> tuple[str, str]:
     """Split text into the part sent to the LLM and the untouched remainder."""
     if len(text) <= max_input_chars:
@@ -331,6 +359,8 @@ def _build_client(settings: LLMCorrectionSettings) -> LLMClient:
         return OllamaClient(settings)
     if provider == "lmstudio":
         return LMStudioClient(settings)
+    if provider in CLI_LLM_PROVIDERS:
+        return AgentCLIClient(settings)
     raise ValueError(f"Unsupported LLM provider: {settings.provider}")
 
 
@@ -358,7 +388,7 @@ class LLMPostProcessor(TextPostProcessor):
         try:
             corrected = self._client.correct(limited)
         except LLMClientError as exc:
-            self._disabled_until = now + _CIRCUIT_BREAK_SECONDS
+            self._disabled_until = time.monotonic() + _CIRCUIT_BREAK_SECONDS
             LOGGER.warning(
                 "LLM correction failed; using raw transcript for %.0fs (%s)",
                 _CIRCUIT_BREAK_SECONDS,

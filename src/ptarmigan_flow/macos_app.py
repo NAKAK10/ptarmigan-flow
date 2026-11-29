@@ -34,6 +34,7 @@ from ptarmigan_flow.app_icon import (
 )
 from ptarmigan_flow.application.use_cases.llm_runtime import LLMAskSessionMemory
 from ptarmigan_flow.config import (
+    CLI_LLM_PROVIDERS,
     default_config_path,
     ensure_config_exists,
 )
@@ -1374,19 +1375,27 @@ def _run_appkit_app() -> int:
                 return None
             self._llm_prompt_in_progress = True
             try:
+                provider = str(getattr(llm_cfg, "provider", "")).strip().lower()
+                cli_label = CLI_LLM_PROVIDERS.get(provider)
                 return self._llm_ask_memory.resolve(
                     llm_cfg.mode,
-                    lambda: self._prompt_llm_for_this_session(str(llm_cfg.model)),
+                    lambda: self._prompt_llm_for_this_session(
+                        cli_label or str(llm_cfg.model), uses_cli=cli_label is not None
+                    ),
+                    provider=provider,
                 )
             finally:
                 self._llm_prompt_in_progress = False
 
         @objc.python_method
-        def _prompt_llm_for_this_session(self, model: str) -> bool:
+        def _prompt_llm_for_this_session(self, model: str, *, uses_cli: bool = False) -> bool:
             strings = self._strings()
+            body = strings["llm_ask_body"].format(model=model)
+            if uses_cli:
+                body += "\n\n" + strings["llm_cli_privacy_note"]
             choice = self._run_alert(
                 strings["llm_ask_title"],
-                strings["llm_ask_body"].format(model=model),
+                body,
                 [strings["llm_ask_use_button"], strings["llm_ask_skip_button"]],
             )
             enabled = choice == 0

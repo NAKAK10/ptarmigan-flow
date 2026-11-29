@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ptarmigan-flow — push-to-talk dictation for macOS, fully on-device</title>
-  <meta name="description" content="Hold a key, speak, release — a local speech-to-text model types the words into the active app. Push-to-talk dictation for macOS on Apple Silicon. Audio never leaves your Mac.">
+  <meta name="description" content="Hold a key, speak, release — a local speech-to-text model types the words into the active app. Push-to-talk dictation for macOS on Apple Silicon.">
   <meta property="og:title" content="ptarmigan-flow — push-to-talk dictation for macOS">
-  <meta property="og:description" content="Hold a key, speak, release — a local speech-to-text model types the words into the active app. Audio never leaves your Mac.">
+  <meta property="og:description" content="Hold a key, speak, release — a local speech-to-text model types the words into the active app.">
   <meta property="og:image" content="https://nakak10.github.io/ptarmigan-flow/icon-512.png">
   <meta name="twitter:card" content="summary">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f7fa">
@@ -75,7 +75,7 @@
         <div class="hero-copy">
           <p class="eyebrow">macOS · Apple Silicon · 100% on-device</p>
           <h1>Hold to talk.<br>Release to type.</h1>
-          <p class="lede">ptarmigan-flow is a push-to-talk dictation daemon for macOS. Hold the right <strong>&#8984;</strong> key and speak; release it, and a <strong>local</strong> speech-to-text model types the words into whatever app you&rsquo;re in. <strong>Your audio never leaves the Mac.</strong></p>
+          <p class="lede">ptarmigan-flow is push-to-talk dictation for macOS. Hold the right <strong>&#8984;</strong> key and speak. When you release it, a local speech-to-text model transcribes your words and inserts them into the active app.</p>
 
           <div class="flow-strip" aria-hidden="true">
             <span class="keycap"><span class="keycap-glyph">&#8984;</span><span class="keycap-label">hold</span></span>
@@ -146,7 +146,7 @@ brew install ptarmigan-flow</code></pre>
           <li>
             <span class="step-num" aria-hidden="true">3</span>
             <h3>Release</h3>
-            <p>Let go of the key. A local model transcribes the audio on your Mac &mdash; nothing is uploaded.</p>
+            <p>Let go of the key. A local model transcribes the audio on your Mac.</p>
           </li>
           <li>
             <span class="step-num" aria-hidden="true">4</span>
@@ -164,15 +164,15 @@ brew install ptarmigan-flow</code></pre>
         <div class="features">
           <div class="feature">
             <h3>Local &amp; private</h3>
-            <p>All speech-to-text runs on your Mac. No cloud, no account, no telemetry &mdash; this page doesn&rsquo;t load third-party assets either.</p>
+            <p>The built-in speech-to-text models run on your Mac without an account.</p>
           </div>
           <div class="feature">
             <h3>Choice of local models</h3>
             <p>Moonshine tiny/base, IBM Granite Speech (default), Whisper large-v3-turbo via MLX, Mistral Voxtral, or your own vLLM server.</p>
           </div>
           <div class="feature">
-            <h3>Correction, still local</h3>
-            <p>An optional correction dictionary fixes recurring terms, and a local LLM via Ollama or LM&nbsp;Studio can post-correct the transcript.</p>
+            <h3>Optional text correction</h3>
+            <p>Use a correction dictionary, a local LLM through Ollama or LM&nbsp;Studio, or an installed agent CLI.</p>
           </div>
           <div class="feature">
             <h3>Types like you do</h3>
@@ -258,8 +258,8 @@ brew install ptarmigan-flow</code></pre>
     <section class="section" id="ai-correction">
       <div class="wrap">
         <p class="eyebrow">AI Correction</p>
-        <h2>Local LLM post-processing</h2>
-        <p class="section-intro">After each transcription, optionally pipe the text through a local language model for context-aware fixes — proper nouns, punctuation, jargon. Works with Ollama and LM Studio. Your words never leave the Mac.</p>
+        <h2>Optional AI text correction</h2>
+        <p class="section-intro">Use Ollama, LM Studio, or an agent CLI to correct proper nouns, punctuation, and jargon after transcription.</p>
         <div class="correction-grid">
           <div class="correction-card">
             <h3>Ollama</h3>
@@ -279,7 +279,7 @@ brew install ptarmigan-flow</code></pre>
           </div>
         </div>
         <div class="correction-privacy">
-          <p><strong>Zero cloud, by design.</strong> The correction LLM runs on the same Mac as the STT model. No API key, no subscription, no telemetry — the entire pipeline from microphone to typed text stays local.</p>
+          <p>Codex, Claude Code, and OpenCode correction are opt-in and may send transcript text and glossary terms to a cloud service. <a href="docs.html#ai-correction">See setup instructions</a>.</p>
         </div>
       </div>
     </section>

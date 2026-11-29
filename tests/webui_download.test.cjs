@@ -10,7 +10,11 @@ function setup() {
   const requests = [];
   const context = vm.createContext({
     window: { webkit: { messageHandlers: { bridge: { postMessage: message => requests.push(message) } } } },
-    document: { getElementById: () => ({ dataset: {}, querySelector: () => null, querySelectorAll: () => [] }) },
+    document: {
+      getElementById: id => id === 'llm_cli_model'
+        ? null
+        : { dataset: {}, querySelector: () => null, querySelectorAll: () => [] },
+    },
   });
   vm.runInContext(source.replace('boot().catch(showError);', ''), context);
   const run = code => vm.runInContext(code, context);

@@ -187,6 +187,9 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "with the LLM ({model}) while the app is running."
         ),
         "llm_ask_use_button": "Use",
+        "llm_cli_privacy_note": (
+            "The CLI may send transcripts and glossary terms to a cloud service."
+        ),
         "llm_ask_skip_button": "Don't Use",
         "update_ok_button": "OK",
         "restart_app_button": "Restart App",
@@ -213,6 +216,17 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_language_help": "Sets the language used to transcribe your speech.",
         "settings_language_label": "Language",
         "settings_llm_base_url_label": "Base URL",
+        "settings_llm_cli_model_label": "CLI model",
+        "settings_llm_cli_model_help": (
+            "Leave blank to use the CLI’s built-in default with isolated settings."
+        ),
+        "settings_llm_opencode_model_help": (
+            "OpenCode 1.19.0 requires a provider API key already saved in OpenCode "
+            "and a model in provider/model format. Correction runs with isolated settings."
+        ),
+        "settings_llm_opencode_model_error": "Enter an OpenCode model in provider/model format.",
+        "settings_llm_cli_timeout_label": "CLI timeout (seconds)",
+        "settings_llm_cli_timeout_help": "0.5–120 seconds. The default is 30 seconds.",
         "settings_llm_glossary_label": "Frequently used terms",
         "settings_llm_glossary_help": (
             "Enter one term per line, using your preferred spelling. "
@@ -225,6 +239,11 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_mode_never": "Never",
         "settings_llm_model_label": "Model",
         "settings_llm_provider_label": "Provider",
+        "settings_llm_provider_help": (
+            "Codex, Claude Code, and OpenCode are opt-in CLI providers. Install the selected CLI "
+            "and set up its credentials first. It may send transcripts and glossary terms "
+            "to a cloud service."
+        ),
         "settings_llm_section_title": "LLM Correction",
         "settings_load_failed_message": "Could not load settings: {error}",
         "settings_menu": "Settings",
@@ -469,6 +488,9 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "LLM（{model}）で補正するか選んでください。"
         ),
         "llm_ask_use_button": "使う",
+        "llm_cli_privacy_note": (
+            "CLI は文字起こしや用語集の内容をクラウドサービスに送信する場合があります。"
+        ),
         "llm_ask_skip_button": "使わない",
         "update_ok_button": "OK",
         "restart_app_button": "アプリを再起動",
@@ -495,6 +517,19 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_language_help": "音声認識に使う言語を設定します。",
         "settings_language_label": "言語",
         "settings_llm_base_url_label": "Base URL",
+        "settings_llm_cli_model_label": "CLI モデル",
+        "settings_llm_cli_model_help": (
+            "設定を分離して実行する場合、空欄にすると CLI 内蔵の既定モデルを使います。"
+        ),
+        "settings_llm_opencode_model_help": (
+            "OpenCode 1.19.0 には、OpenCode に保存済みのプロバイダー API キーと "
+            "provider/model 形式のモデル名が必要です。補正は分離した設定で実行します。"
+        ),
+        "settings_llm_opencode_model_error": (
+            "OpenCode のモデル名を provider/model 形式で入力してください。"
+        ),
+        "settings_llm_cli_timeout_label": "CLI タイムアウト（秒）",
+        "settings_llm_cli_timeout_help": "0.5〜120 秒。既定値は 30 秒です。",
         "settings_llm_glossary_label": "よく使う言葉",
         "settings_llm_glossary_help": (
             "使いたい表記で1行に1つ入力してください。LLM補正を使うときに表記の参考にします。"
@@ -506,6 +541,11 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_mode_never": "使わない",
         "settings_llm_model_label": "モデル",
         "settings_llm_provider_label": "プロバイダー",
+        "settings_llm_provider_help": (
+            "Codex、Claude Code、OpenCode は明示的に選択して使う CLI です。"
+            "事前に、選択した CLI をインストールして認証情報を設定してください。"
+            "文字起こしや用語集の内容がクラウドサービスに送信される場合があります。"
+        ),
         "settings_llm_section_title": "LLM補正",
         "settings_load_failed_message": "設定を読み込めませんでした: {error}",
         "settings_menu": "設定",
@@ -708,6 +748,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "校正语音输入结果。"
         ),
         "llm_ask_use_button": "使用",
+        "llm_cli_privacy_note": "CLI 可能将转录文本和术语表词条发送到云服务。",
         "llm_ask_skip_button": "不使用",
         "update_ok_button": "好",
         "restart_app_button": "重新启动应用",
@@ -729,6 +770,15 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_language_help": "设置用于语音转写的语言。",
         "settings_language_label": "语言",
         "settings_llm_base_url_label": "Base URL",
+        "settings_llm_cli_model_label": "CLI 模型",
+        "settings_llm_cli_model_help": "在隔离设置下运行时，留空会使用 CLI 内置的默认模型。",
+        "settings_llm_opencode_model_help": (
+            "OpenCode 1.19.0 要求在 OpenCode 中事先保存提供方的 API 密钥，"
+            "并以 provider/model 格式指定模型。修正时使用隔离的设置。"
+        ),
+        "settings_llm_opencode_model_error": "请使用 provider/model 格式输入 OpenCode 模型。",
+        "settings_llm_cli_timeout_label": "CLI 超时（秒）",
+        "settings_llm_cli_timeout_help": "0.5–120 秒，默认为 30 秒。",
         "settings_llm_glossary_label": "常用词语",
         "settings_llm_glossary_help": (
             "每行输入一个词语，使用您希望的写法。启用LLM修正时会参考这些写法。"
@@ -740,6 +790,11 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_mode_never": "不使用",
         "settings_llm_model_label": "模型",
         "settings_llm_provider_label": "提供方",
+        "settings_llm_provider_help": (
+            "Codex、Claude Code 和 OpenCode 是需要主动启用的 CLI 提供方。"
+            "请先安装所选 CLI 并设置凭据。"
+            "CLI 可能将转录文本和术语表词条发送到云服务。"
+        ),
         "settings_llm_section_title": "LLM 修正",
         "settings_load_failed_message": "无法加载设置: {error}",
         "settings_menu": "设置",

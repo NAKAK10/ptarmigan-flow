@@ -18,10 +18,15 @@ from ptarmigan_flow.app_settings_model import (
     settings_language_error,
 )
 from ptarmigan_flow.config import (
+    CLI_LLM_PROVIDERS,
+    CLI_LLM_TIMEOUT_MAX,
+    CLI_LLM_TIMEOUT_MIN,
     LLMCorrectionMode,
+    LLMProvider,
     OutputMode,
     default_config_path,
     ensure_config_exists,
+    is_opencode_model,
     load_config,
     write_config,
 )
@@ -332,16 +337,26 @@ class WebBridgeDispatcher:
         config.language = settings.language
         config.hotkey.key = settings.hotkey
         config.output.mode = OutputMode(settings.output_mode)
-        config.text.llm_correction.mode = LLMCorrectionMode(str(llm_payload["mode"]).strip())
-        config.text.llm_correction.provider = str(llm_payload["provider"]).strip()
-        config.text.llm_correction.model = str(llm_payload["model"]).strip()
-        config.text.llm_correction.base_url = str(llm_payload["base_url"]).strip()
+        llm = config.text.llm_correction
+        llm.mode = LLMCorrectionMode(str(llm_payload["mode"]).strip())
+        provider = str(llm_payload["provider"]).strip()
+        cli_provider = provider.lower()
+        if cli_provider in CLI_LLM_PROVIDERS:
+            llm.provider = cli_provider
+            if "cli_model" in llm_payload:
+                llm.cli_model = llm_payload["cli_model"].strip()
+            if "cli_timeout_seconds" in llm_payload:
+                llm.cli_timeout_seconds = float(llm_payload["cli_timeout_seconds"])
+        else:
+            llm.provider = provider
+            llm.model = str(llm_payload["model"]).strip()
+            llm.base_url = str(llm_payload["base_url"]).strip()
         if "glossary" in llm_payload:
-            config.text.llm_correction.glossary = list(
+            llm.glossary = list(
                 dict.fromkeys(term.strip() for term in llm_payload["glossary"])
             )
         self._write_config(config)
-        self.deps.llm_mode_saved(str(config.text.llm_correction.mode.value))
+        self.deps.llm_mode_saved(llm.mode.value)
         return {"saved": True, "settings": _settings_payload(config)}
 
     def _validate_settings(self, settings: AppSettingsModel) -> list[str]:
@@ -463,6 +478,8 @@ def _settings_payload(config) -> dict[str, Any]:
             "provider": str(llm.provider),
             "model": str(llm.model),
             "base_url": str(llm.base_url),
+            "cli_model": llm.cli_model,
+            "cli_timeout_seconds": llm.cli_timeout_seconds,
             "glossary": list(llm.glossary),
         },
     }
@@ -484,9 +501,27 @@ def _validate_llm_payload(payload: dict[str, Any]) -> list[str]:
     mode = str(payload.get("mode", "")).strip()
     if mode not in {item.value for item in LLMCorrectionMode}:
         errors.append("llm_correction.mode")
-    for field_name in ("provider", "model", "base_url"):
+    provider = str(payload.get("provider", "")).strip().lower()
+    uses_cli = provider in CLI_LLM_PROVIDERS
+    fields = ("provider",) if uses_cli else ("provider", "model", "base_url")
+    for field_name in fields:
         if not str(payload.get(field_name, "")).strip():
             errors.append(f"llm_correction.{field_name}")
+    if provider == LLMProvider.OPENCODE and not is_opencode_model(payload.get("cli_model")):
+        errors.append("llm_correction.cli_model")
+    elif uses_cli and "cli_model" in payload and not isinstance(payload["cli_model"], str):
+        errors.append("llm_correction.cli_model")
+    if uses_cli and "cli_timeout_seconds" in payload:
+        value = payload["cli_timeout_seconds"]
+        try:
+            valid_timeout = (
+                not isinstance(value, bool)
+                and CLI_LLM_TIMEOUT_MIN <= float(value) <= CLI_LLM_TIMEOUT_MAX
+            )
+        except (TypeError, ValueError, OverflowError):
+            valid_timeout = False
+        if not valid_timeout:
+            errors.append("llm_correction.cli_timeout_seconds")
     if "glossary" in payload:
         errors.extend(_validate_glossary(payload["glossary"]))
     return errors

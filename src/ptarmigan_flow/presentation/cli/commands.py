@@ -67,10 +67,15 @@ from ptarmigan_flow.application.use_cases.load_corrections import (
     load_corrections_with_diagnostics as load_corrections_with_diagnostics_use_case,
 )
 from ptarmigan_flow.config import (
+    CLI_LLM_PROVIDERS,
+    CLI_LLM_TIMEOUT_MAX,
+    CLI_LLM_TIMEOUT_MIN,
     AppConfig,
     InputDevicePolicy,
+    LLMProvider,
     VLLMStartupPreset,
     default_config_path,
+    is_opencode_model,
     load_config,
     write_config,
 )
@@ -116,6 +121,11 @@ from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
 from ptarmigan_flow.text_processing.llm import LLMPostProcessor
 
 LOGGER = logging.getLogger(__name__)
+_CLI_LLM_PRIVACY_NOTE = "Agent CLIs may send transcripts and glossary terms to a cloud service."
+_OPENCODE_SETUP = (
+    "OpenCode 1.19.0 requires a provider API key already saved in OpenCode. "
+    "Use a model in provider/model format. Correction runs with isolated settings."
+)
 _ANSI_YELLOW = "\x1b[33m"
 _ANSI_GREEN = "\x1b[32m"
 _ANSI_RESET = "\x1b[0m"
@@ -1391,7 +1401,10 @@ def _is_interactive_session() -> bool:
     return bool(callable(stdin) and stdin() and callable(stdout) and stdout())
 
 
-def _prompt_llm_correction_for_this_run() -> bool:
+def _prompt_llm_correction_for_this_run(llm_cfg: object) -> bool:
+    provider = str(getattr(llm_cfg, "provider", "")).strip().lower()
+    if provider in CLI_LLM_PROVIDERS:
+        print(_CLI_LLM_PRIVACY_NOTE)
     try:
         answer = input("Enable LLM post-correction for this run? [y/N]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
@@ -1404,13 +1417,16 @@ def _prompt_launchd_llm_enabled(current: bool | None) -> bool:
     return _prompt_bool("Enable LLM correction for launchd runs", default)
 
 
-def _preflight_llm_for_launchd(config: object) -> tuple[bool, str | None]:
+def _preflight_llm_for_launchd(config: object) -> tuple[bool | None, str | None]:
+    """Check HTTP providers. Return None for a CLI whose check is deferred."""
     llm_cfg = getattr(getattr(config, "text", None), "llm_correction", None)
     if llm_cfg is None:
         return False, "text.llm_correction is missing"
     settings = _build_llm_settings_from_config(config, llm_cfg)
     if settings is None:
         return False, "base_url/model is missing"
+    if settings.provider in CLI_LLM_PROVIDERS:
+        return None, None
     try:
         processor = LLMPostProcessor(settings)
         processor.preflight()
@@ -1422,7 +1438,7 @@ def _preflight_llm_for_launchd(config: object) -> tuple[bool, str | None]:
 def _resolve_launchd_llm_enabled_override_for_command(
     *,
     current_override: bool | None,
-    preflight_func: Callable[[], tuple[bool, str | None]],
+    preflight_func: Callable[[], tuple[bool | None, str | None]],
 ) -> bool | None:
     if not _is_interactive_session():
         print(
@@ -1436,6 +1452,10 @@ def _resolve_launchd_llm_enabled_override_for_command(
         return False
 
     ok, reason = preflight_func()
+    if ok is None:
+        print(_CLI_LLM_PRIVACY_NOTE)
+        print("Launchd LLM override set to true. The CLI first runs when correcting text.")
+        return True
     if ok:
         print(
             _green(
@@ -1468,15 +1488,16 @@ def _should_enable_llm_correction_for_this_run(llm_cfg: object) -> bool:
     return should_enable_llm_correction_for_this_run_use_case(
         llm_cfg,
         is_interactive_session=_is_interactive_session,
-        prompt_llm_for_this_run=_prompt_llm_correction_for_this_run,
+        prompt_llm_for_this_run=lambda: _prompt_llm_correction_for_this_run(llm_cfg),
     )
 
 
 def _llm_enabled_for_this_run(config: object) -> bool:
+    llm_cfg = getattr(getattr(config, "text", None), "llm_correction", None)
     return llm_enabled_for_this_run_use_case(
         config,
         is_interactive_session=_is_interactive_session,
-        prompt_llm_for_this_run=_prompt_llm_correction_for_this_run,
+        prompt_llm_for_this_run=lambda: _prompt_llm_correction_for_this_run(llm_cfg),
     )
 
 
@@ -1492,12 +1513,13 @@ def _build_runtime_post_processor(
     base_processor: TextPostProcessor,
     llm_enabled_override: bool | None = None,
 ) -> TextPostProcessor:
+    llm_cfg = getattr(getattr(config, "text", None), "llm_correction", None)
     return build_runtime_post_processor_use_case(
         config,
         base_processor=base_processor,
         llm_enabled_override=llm_enabled_override,
         is_interactive_session=_is_interactive_session,
-        prompt_llm_for_this_run=_prompt_llm_correction_for_this_run,
+        prompt_llm_for_this_run=lambda: _prompt_llm_correction_for_this_run(llm_cfg),
         llm_processor_factory=LLMPostProcessor,
     )
 
@@ -1672,19 +1694,25 @@ def _edit_text_section(config: object) -> None:
         config.text.dictionary_path,
     )
 
-    llm_mode_choices = [mode.value for mode in type(config.text.llm_correction.mode)]
+    llm = config.text.llm_correction
+    llm_mode_choices = [mode.value for mode in type(llm.mode)]
     selected_llm_mode = _prompt_choice(
         "text.llm_correction.mode",
-        config.text.llm_correction.mode.value,
+        llm.mode.value,
         llm_mode_choices,
     )
-    config.text.llm_correction.mode = type(config.text.llm_correction.mode)(selected_llm_mode)
+    llm.mode = type(llm.mode)(selected_llm_mode)
 
-    known_llm_providers = ["ollama", "lmstudio"]
-    current_llm_provider = str(config.text.llm_correction.provider).strip().lower()
+    known_llm_providers = [provider.value for provider in LLMProvider]
+    current_llm_provider = str(llm.provider).strip().lower()
     provider_default = (
         current_llm_provider if current_llm_provider in known_llm_providers else "other"
     )
+    print(
+        "Opt-in CLI providers are Codex (codex), Claude Code (claude-code), "
+        "and OpenCode (opencode)."
+    )
+    print(_CLI_LLM_PRIVACY_NOTE)
     selected_llm_provider = _prompt_choice(
         "text.llm_correction.provider",
         provider_default,
@@ -1702,38 +1730,57 @@ def _edit_text_section(config: object) -> None:
                 other_default,
             ).strip()
             if provider_other:
-                config.text.llm_correction.provider = provider_other
+                llm.provider = provider_other
                 break
             print("Provider cannot be empty.")
     else:
-        config.text.llm_correction.provider = selected_llm_provider
-    config.text.llm_correction.base_url = _prompt_text(
-        "text.llm_correction.base_url",
-        config.text.llm_correction.base_url,
-    )
-    config.text.llm_correction.model = _prompt_text(
-        "text.llm_correction.model",
-        config.text.llm_correction.model,
-    )
-    config.text.llm_correction.timeout_seconds = _prompt_float(
-        "text.llm_correction.timeout_seconds",
-        float(config.text.llm_correction.timeout_seconds),
-        minimum=0.5,
-        maximum=5.0,
-    )
-    config.text.llm_correction.max_input_chars = _prompt_int(
+        llm.provider = selected_llm_provider
+    provider = llm.provider.strip().lower()
+    uses_cli = provider in CLI_LLM_PROVIDERS
+    if uses_cli:
+        if provider == LLMProvider.OPENCODE:
+            print(_OPENCODE_SETUP)
+            while True:
+                model = _prompt_text("text.llm_correction.cli_model", llm.cli_model).strip()
+                if is_opencode_model(model):
+                    llm.cli_model = model
+                    break
+                print("Enter an OpenCode model in provider/model format.")
+        else:
+            print("An empty CLI model uses the CLI's built-in default with isolated settings.")
+            llm.cli_model = (
+                _prompt_optional_text("text.llm_correction.cli_model", llm.cli_model) or ""
+            )
+        llm.cli_timeout_seconds = _prompt_float(
+            "text.llm_correction.cli_timeout_seconds",
+            llm.cli_timeout_seconds,
+            minimum=CLI_LLM_TIMEOUT_MIN,
+            maximum=CLI_LLM_TIMEOUT_MAX,
+        )
+    else:
+        llm.base_url = _prompt_text("text.llm_correction.base_url", llm.base_url)
+        llm.model = _prompt_text("text.llm_correction.model", llm.model)
+        llm.timeout_seconds = _prompt_float(
+            "text.llm_correction.timeout_seconds",
+            float(llm.timeout_seconds),
+            minimum=0.5,
+            maximum=5.0,
+        )
+    llm.max_input_chars = _prompt_int(
         "text.llm_correction.max_input_chars",
-        int(config.text.llm_correction.max_input_chars),
+        int(llm.max_input_chars),
         minimum=50,
         maximum=5000,
     )
-    config.text.llm_correction.api_key = _prompt_optional_secret(
+    if uses_cli:
+        return
+    llm.api_key = _prompt_optional_secret(
         "text.llm_correction.api_key",
-        _normalize_optional_secret(config.text.llm_correction.api_key),
+        _normalize_optional_secret(llm.api_key),
     )
-    config.text.llm_correction.enabled_tools = _prompt_bool(
+    llm.enabled_tools = _prompt_bool(
         "text.llm_correction.enabled_tools",
-        bool(config.text.llm_correction.enabled_tools),
+        bool(llm.enabled_tools),
     )
 
 
@@ -2535,7 +2582,7 @@ def cmd_restart_launch_agent(args: argparse.Namespace) -> int:
         current_launchd_payload
     )
 
-    def _preflight_for_restart() -> tuple[bool, str | None]:
+    def _preflight_for_restart() -> tuple[bool | None, str | None]:
         config = load_config(_resolve_config_path(None))
         return _preflight_llm_for_launchd(config)
 
@@ -2791,19 +2838,35 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         mode = str(getattr(llm_cfg, "mode", "never"))
         provider = str(getattr(llm_cfg, "provider", "ollama"))
-        base_url = str(getattr(llm_cfg, "base_url", ""))
-        model = str(getattr(llm_cfg, "model", ""))
-        timeout_seconds = float(getattr(llm_cfg, "timeout_seconds", 5.0))
         max_input_chars = int(getattr(llm_cfg, "max_input_chars", 500))
-        enabled_tools = bool(getattr(llm_cfg, "enabled_tools", False))
-        api_key = _normalize_optional_secret(getattr(llm_cfg, "api_key", None))
         print(f"LLM correction mode: {mode}")
-        print(
-            "LLM correction config: "
-            f"provider={provider} base_url={base_url} model={model} "
-            f"timeout_seconds={timeout_seconds:.2f} max_input_chars={max_input_chars} "
-            f"enabled_tools={enabled_tools} api_key={_format_secret_state(api_key)}"
-        )
+        if provider.strip().lower() in CLI_LLM_PROVIDERS:
+            settings = _build_llm_settings_from_config(config, llm_cfg)
+            assert settings is not None
+            model = settings.model or "<CLI default>"
+            if settings.provider == LLMProvider.OPENCODE:
+                if not is_opencode_model(settings.model):
+                    model = "<requires provider/model>"
+                print(_OPENCODE_SETUP)
+            print(
+                f"LLM correction config: provider={provider} "
+                f"cli_model={model} "
+                f"cli_timeout_seconds={settings.timeout_seconds:.2f} "
+                f"max_input_chars={max_input_chars}"
+            )
+            print(_CLI_LLM_PRIVACY_NOTE)
+        else:
+            base_url = str(getattr(llm_cfg, "base_url", ""))
+            model = str(getattr(llm_cfg, "model", ""))
+            timeout_seconds = float(getattr(llm_cfg, "timeout_seconds", 5.0))
+            enabled_tools = bool(getattr(llm_cfg, "enabled_tools", False))
+            api_key = _normalize_optional_secret(getattr(llm_cfg, "api_key", None))
+            print(
+                "LLM correction config: "
+                f"provider={provider} base_url={base_url} model={model} "
+                f"timeout_seconds={timeout_seconds:.2f} max_input_chars={max_input_chars} "
+                f"enabled_tools={enabled_tools} api_key={_format_secret_state(api_key)}"
+            )
     print(f"Permission target (recommended): {recommended_permission_target()}")
     launchd_payload = read_launch_agent_plist()
     out_log_path, err_log_path = launch_agent_log_paths()
