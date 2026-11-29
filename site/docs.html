@@ -197,8 +197,8 @@ pflow run</code></pre>
       <!-- ── AI Correction ── -->
       <div class="docs-section" id="ai-correction">
         <p class="eyebrow">AI Correction</p>
-        <h2>Post-process with a local LLM</h2>
-        <p class="section-intro">After each STT transcription, ptarmigan-flow can pass the text through a local language model for context-aware corrections: proper nouns, punctuation, domain jargon. All of this runs locally — nothing leaves your Mac.</p>
+        <h2>Optional AI text correction</h2>
+        <p class="section-intro">Correct proper nouns, punctuation, and jargon after transcription with Ollama, LM Studio, or an installed agent CLI.</p>
 
         <h3 style="margin: 2rem 0 0.75rem;">Enable via Ollama</h3>
         <p style="font-size: 0.91rem; color: var(--slate); margin-bottom: 1rem;">Make sure Ollama is running, then:</p>
@@ -215,6 +215,11 @@ pflow config text          # set provider = "lmstudio", mode = "always"</code></
           <button type="button" class="copy-btn" data-done="Copied">Copy</button>
         </div>
 
+        <h3 style="margin: 2rem 0 0.75rem;">Opt in to Codex, Claude Code, or OpenCode</h3>
+        <p>Install the selected CLI and set up its credentials, then choose it in Settings → LLM Correction or <code>pflow config text</code>. Enable correction with <code>always</code> or <code>ask</code>. Agent CLIs may send transcript text and glossary terms to a cloud service.</p>
+        <p>OpenCode 1.19.0 requires a provider API key already saved in OpenCode and an explicit <code>provider/model</code>. Correction runs with isolated OpenCode settings.</p>
+        <p>PtarmiganFlow first invokes the CLI when there is text to correct. If the selected CLI fails, the app outputs the transcript from before AI correction. <a href="https://github.com/NAKAK10/ptarmigan-flow/blob/main/README.llm.md#agent-cli-correction">See the CLI configuration guide</a>.</p>
+
         <h3 style="margin: 2rem 0 0.75rem;">Relevant config keys</h3>
         <div class="table-wrap">
           <table>
@@ -223,10 +228,12 @@ pflow config text          # set provider = "lmstudio", mode = "always"</code></
             </thead>
             <tbody>
               <tr><td>text.llm_correction.mode</td><td><code>never</code> (default) · <code>always</code> · <code>ask</code></td></tr>
-              <tr><td>text.llm_correction.provider</td><td><code>ollama</code> · <code>lmstudio</code></td></tr>
+              <tr><td>text.llm_correction.provider</td><td><code>ollama</code> · <code>lmstudio</code> · <code>codex</code> · <code>claude-code</code> · <code>opencode</code></td></tr>
               <tr><td>text.llm_correction.base_url</td><td>Ollama default: <code>http://localhost:11434</code></td></tr>
               <tr><td>text.llm_correction.model</td><td>e.g. <code>qwen2.5:7b-instruct</code></td></tr>
               <tr><td>text.llm_correction.timeout_seconds</td><td>Clamped <code>0.5–5.0</code>, default <code>5.0</code></td></tr>
+              <tr><td>text.llm_correction.cli_model</td><td>Required <code>provider/model</code> for OpenCode. Codex and Claude Code use their built-in default with isolated settings when blank.</td></tr>
+              <tr><td>text.llm_correction.cli_timeout_seconds</td><td>Clamped <code>0.5–120.0</code>, default <code>30.0</code></td></tr>
               <tr><td>text.llm_correction.max_input_chars</td><td>Clamped <code>50–5000</code>, default <code>500</code></td></tr>
             </tbody>
           </table>

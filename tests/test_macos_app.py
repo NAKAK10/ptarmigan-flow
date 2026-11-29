@@ -2792,6 +2792,23 @@ def test_llm_ask_mode_dont_use_disables_llm_and_is_not_reprompted(monkeypatch) -
     assert alerts[0][2] == ["Use", "Don't Use"]
 
 
+def test_changing_to_agent_cli_asks_again_with_cloud_notice(monkeypatch) -> None:
+    controller, llm_cfg, alerts, choices = _llm_ask_controller(monkeypatch, "ask", "en")
+    llm_cfg.provider = "ollama"
+    choices.extend([0, 1])
+    controller._start_daemon_if_ready(_granted_report())
+
+    llm_cfg.provider = "claude-code"
+    _restart_daemon(controller)
+    _restart_daemon(controller)
+
+    assert controller.daemon_controller.overrides == [True, False, False]
+    assert len(alerts) == 2
+    assert "Claude Code CLI" in alerts[1][1]
+    assert "may send transcripts and glossary terms to a cloud service" in alerts[1][1]
+    assert "qwen3" not in alerts[1][1]
+
+
 def test_llm_ask_answer_is_reused_across_daemon_restarts(monkeypatch) -> None:
     controller, _llm_cfg, alerts, choices = _llm_ask_controller(monkeypatch, "ask")
     choices.append(0)

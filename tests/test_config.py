@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,8 @@ def test_write_example_and_load_config(tmp_path: Path) -> None:
     assert loaded.text.llm_correction.mode.value == "never"
     assert loaded.text.llm_correction.provider == "ollama"
     assert loaded.text.llm_correction.timeout_seconds == 5.0
+    assert loaded.text.llm_correction.cli_model == ""
+    assert loaded.text.llm_correction.cli_timeout_seconds == 30.0
     assert loaded.text.llm_correction.max_input_chars == 500
     assert loaded.text.llm_correction.enabled_tools is False
 
@@ -152,6 +155,24 @@ def test_write_config_round_trips_llm_glossary_and_think(tmp_path: Path) -> None
         "日本語",
     ]
     assert loaded.text.llm_correction.think == "low"
+
+
+def test_agent_cli_config_round_trips_with_fallback_writer(tmp_path: Path, monkeypatch) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        '[text.llm_correction]\nprovider = "codex"\ncli_model = "custom-model"\n'
+        "cli_timeout_seconds = 150.0\ntimeout_seconds = 8.0\n",
+        encoding="utf-8",
+    )
+    config = load_config(cfg_path)
+    monkeypatch.setitem(sys.modules, "tomli_w", None)
+    write_config(cfg_path, config)
+
+    llm = load_config(cfg_path).text.llm_correction
+    assert llm.provider == "codex"
+    assert llm.cli_model == "custom-model"
+    assert llm.cli_timeout_seconds == 120.0
+    assert llm.timeout_seconds == 5.0
 
 
 def test_write_config_omits_unset_llm_think(tmp_path: Path) -> None:

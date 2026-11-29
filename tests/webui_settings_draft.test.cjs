@@ -14,6 +14,8 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     focus() { context.document.activeElement = this; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     setAttribute(name, value) { this.attrs[name] = value; },
+    setCustomValidity(message) { this.validationMessage = message; },
+    reportValidity() { return !this.validationMessage && (!this.required || Boolean(this.value)); },
     addEventListener(type, listener) { this.listeners[type] = listener; },
     querySelector() { return null; },
     contains() { return false; },
@@ -101,6 +103,14 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
       for (const match of value.matchAll(/<input id="([^"]+)" value="([^"]*)"/g)) {
         nodes.set(match[1], element(match[1], match[2]));
       }
+      if (value.includes('id="llm_cli_model-help"')) {
+        nodes.set('llm_cli_model-help', element('llm_cli_model-help'));
+      }
+      for (const match of value.matchAll(/<div id="(llm-(?:api|cli)-fields)"( hidden)?>/g)) {
+        const node = element(match[1]);
+        node.hidden = Boolean(match[2]);
+        nodes.set(node.id, node);
+      }
       for (const match of value.matchAll(/<textarea id="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g)) {
         // HTML textarea parsing discards the first newline after the start tag.
         const text = match[2].replace(/^\n/, '').replaceAll('&quot;', '"').replaceAll('&lt;', '<')
@@ -150,7 +160,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
     querySelectorAll(selector) {
       if (selector === 'select[id], input[id]') {
-        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url'].includes(node.id));
+        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds'].includes(node.id));
       }
       if (selector === '[data-route]') {
         return [...nodes.values()].filter(node => node.dataset.route);
@@ -188,7 +198,10 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     settings: {
       model: 'moonshine:tiny', language: 'en', hotkey: 'right_cmd',
       output_mode: 'direct_typing',
-      llm_correction: { mode, provider: 'ollama', model: 'old', base_url: 'http://old', glossary },
+      llm_correction: {
+        mode, provider: 'ollama', model: 'old', base_url: 'http://old', glossary,
+        cli_model: '', cli_timeout_seconds: 30,
+      },
     },
     models: ['moonshine:tiny', 'moonshine:base'].map(token => ({ token, label: token, downloaded: false })),
     dictionary: { exact: { Stored: ['stored'] }, regex: {} },
@@ -306,11 +319,95 @@ test('normalized save acknowledges sent LLM drafts and allows external updates',
     mode: 'always', provider: 'openai', model: 'demo-model', base_url: 'http://localhost:12345',
   });
   const snapshot = structuredClone(f.initial);
-  snapshot.settings.llm_correction = {
+  Object.assign(snapshot.settings.llm_correction, {
     mode: 'ask', provider: 'external-provider', model: 'external-model', base_url: 'http://external',
-  };
+  });
   f.push('daemonState', snapshot);
-  assert.deepEqual(f.payload().llm_correction, snapshot.settings.llm_correction);
+  assert.deepEqual(f.payload().llm_correction, {
+    mode: 'ask', provider: 'external-provider', model: 'external-model', base_url: 'http://external',
+  });
+});
+
+test('agent providers expose CLI controls and preserve HTTP settings across switches', () => {
+  const f = fixture({ mode: 'never' });
+  assert.match(f.html(), /<option value="claude-code">Claude Code CLI<\/option>/);
+  assert.match(f.html(), /settings_llm_provider_help/);
+  assert.equal(f.nodes.get('llm-cli-fields').hidden, true);
+  f.edit('llm_provider', ' Codex ');
+  assert.equal(f.nodes.get('llm-api-fields').hidden, true);
+  assert.equal(f.nodes.get('llm-cli-fields').hidden, false);
+  f.edit('llm_cli_model', 'custom-model');
+  f.edit('llm_cli_timeout_seconds', '45');
+  assert.deepEqual(f.payload().llm_correction, {
+    mode: 'never', provider: ' Codex ', cli_model: 'custom-model', cli_timeout_seconds: '45',
+  });
+  f.push('daemonState', structuredClone(f.initial));
+  assert.equal(f.nodes.get('llm-cli-fields').hidden, false);
+  assert.equal(f.nodes.get('llm_cli_timeout_seconds').value, '45');
+  f.edit('llm_provider', 'ollama');
+  assert.equal(f.nodes.get('llm-api-fields').hidden, false);
+  assert.equal(f.nodes.get('llm-cli-fields').hidden, true);
+  assert.equal(f.nodes.get('llm_model').value, 'old');
+  assert.equal(Object.hasOwn(f.payload().llm_correction, 'cli_timeout_seconds'), false);
+  assert.equal(f.run('settingsHaveChanges()'), false);
+  f.edit('llm_provider', 'opencode');
+  assert.equal(f.payload().llm_correction.cli_timeout_seconds, '45');
+});
+
+test('OpenCode requires a provider/model before sending agent settings to the bridge', async () => {
+  const f = fixture();
+  const input = f.nodes.get('llm_cli_model');
+  const help = f.nodes.get('llm_cli_model-help');
+  f.run('let submittedLLM; writeSettings = async payload => { submittedLLM = payload.llm_correction; return { saved: false }; };');
+  f.edit('llm_provider', ' OpenCode ');
+  assert.equal(input.required, true);
+  assert.equal(help.textContent, 'settings_llm_opencode_model_help');
+  for (const value of ['', 'model', 'provider/', 'provider//model']) {
+    f.edit('llm_cli_model', value);
+    await f.run('saveSettings()');
+    assert.equal(input.validationMessage, 'settings_llm_opencode_model_error');
+    assert.equal(f.run('submittedLLM'), undefined);
+  }
+  f.edit('llm_cli_model', ' provider/vendor/model ');
+  await f.run('saveSettings()');
+  assert.deepEqual(JSON.parse(f.run('JSON.stringify(submittedLLM)')), {
+    mode: 'always', provider: ' OpenCode ', cli_model: ' provider/vendor/model ',
+    cli_timeout_seconds: '30',
+  });
+
+  f.edit('llm_provider', 'claude-code');
+  f.edit('llm_cli_model', '');
+  assert.equal(input.required, false);
+  assert.equal(input.validationMessage, '');
+  assert.equal(help.textContent, 'settings_llm_cli_model_help');
+  await f.run('saveSettings()');
+  assert.equal(f.run('submittedLLM.cli_model'), '');
+});
+
+test('saving CLI settings retains unsaved HTTP edits for a later provider switch', async () => {
+  const f = fixture();
+  f.edit('llm_model', 'http-draft');
+  f.edit('llm_base_url', 'http://draft');
+  f.edit('llm_provider', 'codex');
+  f.run(`
+    let savedSettings;
+    bridge = async (action, payload) => {
+      if (action === 'saveSettings') {
+        savedSettings = { ...payload, llm_correction: {
+          ...state.settings.llm_correction, ...payload.llm_correction,
+        } };
+        return { saved: true, settings: savedSettings };
+      }
+      return { ...state, settings: savedSettings };
+    };
+  `);
+  await f.run('saveSettings()');
+  assert.equal(f.run('state.settings.llm_correction.model'), 'old');
+  assert.equal(f.run('state.settings.llm_correction.base_url'), 'http://old');
+  f.edit('llm_provider', 'ollama');
+  assert.deepEqual(f.payload().llm_correction, {
+    mode: 'always', provider: 'ollama', model: 'http-draft', base_url: 'http://draft',
+  });
 });
 
 test('save acknowledgement does not discard edits made while saving', async () => {

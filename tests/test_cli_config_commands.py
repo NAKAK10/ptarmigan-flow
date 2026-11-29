@@ -118,6 +118,61 @@ def test_cmd_config_text_updates_text_settings(tmp_path, monkeypatch) -> None:
     assert loaded.text.llm_correction.enabled_tools is True
 
 
+def test_config_text_saves_agent_cli_settings_and_can_clear_model(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    before = load_config(cfg_path).text.llm_correction
+    args = build_parser().parse_args(["config", "text", "--config", str(cfg_path)])
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
+    _install_input_sequence(monkeypatch, ["", "always", "claude-code", "sonnet", "45", "750"])
+
+    assert args.func(args) == 0
+    llm = load_config(cfg_path).text.llm_correction
+    assert (llm.mode, llm.provider, llm.cli_model) == ("always", "claude-code", "sonnet")
+    assert (llm.cli_timeout_seconds, llm.max_input_chars) == (45.0, 750)
+    for field in ("model", "base_url", "timeout_seconds", "api_key", "enabled_tools"):
+        assert getattr(llm, field) == getattr(before, field)
+    assert "may send transcripts and glossary terms to a cloud service" in capsys.readouterr().out
+
+    _install_input_sequence(monkeypatch, ["", "", "", "-", "", ""])
+    assert args.func(args) == 0
+    assert load_config(cfg_path).text.llm_correction.cli_model == ""
+
+
+def test_config_text_reprompts_until_opencode_model_is_valid(tmp_path, monkeypatch, capsys):
+    cfg_path = tmp_path / "config.toml"
+    args = build_parser().parse_args(["config", "text", "--config", str(cfg_path)])
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
+    _install_input_sequence(
+        monkeypatch,
+        ["", "always", "opencode", "", "model", "provider//model", "provider/vendor/model", "", ""],
+    )
+
+    assert args.func(args) == 0
+    assert load_config(cfg_path).text.llm_correction.cli_model == "provider/vendor/model"
+    out = capsys.readouterr().out
+    assert out.count("Enter an OpenCode model in provider/model format.") == 3
+    assert "OpenCode 1.19.0 requires a provider API key already saved in OpenCode" in out
+
+
+def test_launchd_agent_opt_in_skips_preflight(tmp_path, monkeypatch, capsys) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('[text.llm_correction]\nprovider = "codex"\n', encoding="utf-8")
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
+    _install_input_sequence(monkeypatch, ["y"])
+
+    def fail_if_constructed(*args):
+        raise AssertionError("LaunchAgent setup must not construct or probe the CLI client")
+
+    monkeypatch.setattr(commands, "LLMPostProcessor", fail_if_constructed)
+    assert commands._resolve_launchd_llm_enabled_override_for_command(
+        current_override=None,
+        preflight_func=lambda: commands._preflight_llm_for_launchd(load_config(cfg_path)),
+    ) is True
+    assert "CLI first runs when correcting text" in capsys.readouterr().out
+
+
 def test_cmd_config_without_section_uses_root_picker(tmp_path, monkeypatch) -> None:
     cfg_path = tmp_path / "config.toml"
 

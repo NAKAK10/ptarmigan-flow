@@ -152,6 +152,8 @@ def test_get_state_returns_web_ui_snapshot_with_localized_strings_and_download_s
         "provider": "ollama",
         "model": "qwen-test",
         "base_url": "http://localhost:11434",
+        "cli_model": "",
+        "cli_timeout_seconds": 30.0,
         "glossary": [],
     }
     assert state["models"] == [
@@ -409,6 +411,87 @@ def test_save_settings_updates_core_fields_and_llm_correction(tmp_path: Path) ->
     assert config.text.llm_correction.provider == "lmstudio"
     assert config.text.llm_correction.model == "qwen3"
     assert config.text.llm_correction.base_url == "http://localhost:1234"
+
+
+def test_agent_cli_settings_save_and_reload_preserves_http_fields(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.toml"
+    config = AppConfig()
+    before = config.text.llm_correction
+    before.model = "my-http-model"
+    before.base_url = "http://localhost:1234/v1"
+    before.api_key = "http-key"
+    before.timeout_seconds = 2.5
+    before.enabled_tools = True
+    before.think = "low"
+    write_config(config_path, config)
+    deps = BridgeDependencies(
+        config_path=lambda: config_path,
+        available_model_entries=lambda: [_entry("moonshine:tiny")],
+    )
+    dispatcher = WebBridgeDispatcher(deps=deps)
+    payload = dispatcher.handle_action("getState", {})["settings"]
+    payload["llm_correction"] = {
+        "mode": "always",
+        "provider": " OpenCode ",
+        "cli_model": " provider/vendor/model ",
+        "cli_timeout_seconds": "47.5",
+        "model": "",
+        "base_url": "",
+    }
+    assert dispatcher.handle_action("saveSettings", payload)["saved"] is True
+
+    reopened = WebBridgeDispatcher(deps=deps).handle_action("getState", {})["settings"]
+    assert reopened["llm_correction"] == {
+        "mode": "always",
+        "provider": "opencode",
+        "cli_model": "provider/vendor/model",
+        "cli_timeout_seconds": 47.5,
+        "model": before.model,
+        "base_url": before.base_url,
+        "glossary": before.glossary,
+    }
+
+    payload["llm_correction"]["cli_timeout_seconds"] = "nan"
+    assert dispatcher.handle_action("saveSettings", payload) == {
+        "saved": False,
+        "errors": ["llm_correction.cli_timeout_seconds"],
+    }
+    reopened["llm_correction"].update(provider="lmstudio", cli_model="", cli_timeout_seconds="")
+    assert dispatcher.handle_action("saveSettings", reopened)["saved"] is True
+    after = load_config(config_path).text.llm_correction
+    assert (after.provider, after.cli_model, after.cli_timeout_seconds) == (
+        "lmstudio",
+        "provider/vendor/model",
+        47.5,
+    )
+    for field in ("model", "base_url", "api_key", "timeout_seconds", "enabled_tools", "think"):
+        assert getattr(after, field) == getattr(before, field)
+
+
+def test_opencode_model_required_by_native_settings_validation(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, model="moonshine:tiny")
+    dispatcher = WebBridgeDispatcher(
+        deps=BridgeDependencies(
+            config_path=lambda: config_path,
+            available_model_entries=lambda: [_entry("moonshine:tiny")],
+        )
+    )
+    payload = dispatcher.handle_action("getState", {})["settings"]
+    before = config_path.read_text(encoding="utf-8")
+    for model in ({}, {"cli_model": ""}, {"cli_model": "model"}, {"cli_model": "provider/"}):
+        payload["llm_correction"] = {"mode": "always", "provider": "opencode", **model}
+        assert dispatcher.handle_action("saveSettings", payload) == {
+            "saved": False,
+            "errors": ["llm_correction.cli_model"],
+        }
+        assert config_path.read_text(encoding="utf-8") == before
+
+    for provider in ("codex", "claude-code"):
+        payload["llm_correction"] = {"mode": "always", "provider": provider, "cli_model": ""}
+        saved = dispatcher.handle_action("saveSettings", payload)
+        assert saved["saved"] is True
+        assert saved["settings"]["llm_correction"]["cli_model"] == ""
 
 
 def test_save_settings_reports_saved_llm_mode(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import Callable
 
+from ptarmigan_flow.config import CLI_LLM_PROVIDERS, CLI_LLM_TIMEOUT_DEFAULT
 from ptarmigan_flow.launchd import LAUNCH_AGENT_LABEL, LAUNCHD_LLM_ENABLED_ENV
 from ptarmigan_flow.text_processing.interfaces import ChainedTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.llm import (
@@ -84,25 +85,31 @@ def build_llm_settings_from_config(
     llm_cfg: object,
 ) -> LLMCorrectionSettings | None:
     provider = str(getattr(llm_cfg, "provider", "")).strip().lower()
-    base_url = str(getattr(llm_cfg, "base_url", "")).strip()
-    model = str(getattr(llm_cfg, "model", "")).strip()
-    if not base_url or not model:
+    uses_cli = provider in CLI_LLM_PROVIDERS
+    base_url = "" if uses_cli else str(getattr(llm_cfg, "base_url", "")).strip()
+    timeout = (
+        getattr(llm_cfg, "cli_timeout_seconds", CLI_LLM_TIMEOUT_DEFAULT)
+        if uses_cli
+        else getattr(llm_cfg, "timeout_seconds", 5.0)
+    )
+    model = str(getattr(llm_cfg, "cli_model" if uses_cli else "model", "")).strip()
+    if not uses_cli and (not base_url or not model):
         return None
     return LLMCorrectionSettings(
         provider=provider,
         base_url=base_url,
         model=model,
-        timeout_seconds=float(getattr(llm_cfg, "timeout_seconds", 5.0)),
+        timeout_seconds=float(timeout),
         max_input_chars=int(getattr(llm_cfg, "max_input_chars", 500)),
-        api_key=normalize_optional_secret(getattr(llm_cfg, "api_key", None)),
-        enabled_tools=bool(getattr(llm_cfg, "enabled_tools", False)),
+        api_key=None if uses_cli else normalize_optional_secret(getattr(llm_cfg, "api_key", None)),
+        enabled_tools=not uses_cli and bool(getattr(llm_cfg, "enabled_tools", False)),
         language=runtime_language_from_config(config),
         glossary=[
             str(term).strip()
             for term in (getattr(llm_cfg, "glossary", None) or [])
             if str(term).strip()
         ],
-        think=normalize_optional_secret(getattr(llm_cfg, "think", None)),
+        think=None if uses_cli else normalize_optional_secret(getattr(llm_cfg, "think", None)),
     )
 
 
@@ -186,21 +193,31 @@ def build_runtime_post_processor(
         LOGGER.warning("Failed to initialize LLM correction; continuing without it (%s)", exc)
         return base_processor
 
-    try:
-        llm_processor.preflight()
-    except LLMClientError as exc:
-        LOGGER.warning("LLM correction preflight warning: %s", exc)
-    except Exception as exc:
-        LOGGER.warning("Unexpected LLM preflight failure: %s", exc)
+    if settings.provider in CLI_LLM_PROVIDERS:
+        LOGGER.info(
+            "CLI LLM correction enabled: provider=%s model=%s timeout=%.2fs max_input_chars=%d",
+            settings.provider,
+            settings.model or "<CLI default>",
+            settings.timeout_seconds,
+            settings.max_input_chars,
+        )
+    else:
+        try:
+            llm_processor.preflight()
+        except LLMClientError as exc:
+            LOGGER.warning("LLM correction preflight warning: %s", exc)
+        except Exception as exc:
+            LOGGER.warning("Unexpected LLM preflight failure: %s", exc)
 
-    LOGGER.info(
-        "LLM correction enabled: provider=%s base_url=%s model=%s timeout=%.2fs max_input_chars=%d",
-        settings.provider,
-        settings.base_url,
-        settings.model,
-        settings.timeout_seconds,
-        settings.max_input_chars,
-    )
+        LOGGER.info(
+            "LLM correction enabled: provider=%s base_url=%s model=%s "
+            "timeout=%.2fs max_input_chars=%d",
+            settings.provider,
+            settings.base_url,
+            settings.model,
+            settings.timeout_seconds,
+            settings.max_input_chars,
+        )
     return ChainedTextPostProcessor([base_processor, llm_processor])
 
 
@@ -212,12 +229,12 @@ class LLMAskSessionMemory:
     """Remember the GUI app's answer to ``mode = "ask"`` for one app session.
 
     The app asks once (with a modal) and reuses the answer for later daemon
-    restarts. Seeing any mode other than ``ask`` forgets the answer, so
-    switching away from ``ask`` and back asks again.
+    restarts. Changing providers or leaving ``ask`` forgets the answer.
     """
 
     def __init__(self) -> None:
         self._answer: bool | None = None
+        self._provider: str | None = None
 
     @property
     def answer(self) -> bool | None:
@@ -227,7 +244,9 @@ class LLMAskSessionMemory:
         if normalize_llm_mode(mode) != "ask":
             self._answer = None
 
-    def resolve(self, mode: object, prompt: Callable[[], bool]) -> bool | None:
+    def resolve(
+        self, mode: object, prompt: Callable[[], bool], *, provider: str | None = None
+    ) -> bool | None:
         """Return the LLM override for this daemon start.
 
         ``None`` means "no override" (``always``/``never`` decide as usual).
@@ -235,6 +254,9 @@ class LLMAskSessionMemory:
         is called once and its answer remembered.
         """
         self.observe_mode(mode)
+        if provider != self._provider:
+            self._answer = None
+            self._provider = provider
         if normalize_llm_mode(mode) != "ask":
             return None
         if self._answer is None:

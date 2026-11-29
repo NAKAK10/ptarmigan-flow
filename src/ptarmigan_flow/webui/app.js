@@ -10,6 +10,10 @@ let activeDownloadToken = null;
 // Only edited fields override snapshots, so native state updates still reach
 // untouched settings. Keep these outside `state`, like the dictionary draft.
 const settingsDraft = {};
+const cliLLMProviders = new Set(["codex", "claude-code", "opencode"]);
+const openCodeModelPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$/;
+const cliLLMFields = ["cli_model", "cli_timeout_seconds"];
+const httpLLMFields = ["model", "base_url"];
 // Preserve whitespace/blank lines independently of the normalized glossary.
 let glossaryDraftText = null;
 let glossaryDraftRevision = 0;
@@ -504,13 +508,38 @@ function updateSettingsInputsInPlace() {
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const target = input.id.startsWith("llm_") ? settings.llm_correction : settings;
     const field = input.id.startsWith("llm_") ? input.id.slice(4) : input.id;
-    input.value = target[field] ?? "";
+    input.value = String(target[field] ?? "");
   });
+  updateLLMProviderFields(settings.llm_correction.provider);
   const hotkey = document.getElementById("hotkey");
   if (hotkey) {
     hotkey.dataset.hotkeyValue = settings.hotkey;
     const badge = hotkey.querySelector("[data-hotkey-badge]");
     if (badge) badge.textContent = hotkeyLabel(settings.hotkey);
+  }
+}
+
+function usesAgentCLI(provider) {
+  return cliLLMProviders.has((provider || "").trim().toLowerCase());
+}
+
+function updateLLMProviderFields(provider) {
+  const usesCLI = usesAgentCLI(provider);
+  const usesOpenCode = (provider || "").trim().toLowerCase() === "opencode";
+  const cliFields = document.getElementById("llm-cli-fields");
+  const apiFields = document.getElementById("llm-api-fields");
+  if (cliFields) cliFields.hidden = !usesCLI;
+  if (apiFields) apiFields.hidden = usesCLI;
+  const cliModel = document.getElementById("llm_cli_model");
+  if (cliModel) {
+    cliModel.required = usesOpenCode;
+    cliModel.setCustomValidity(usesOpenCode && !openCodeModelPattern.test(cliModel.value.trim())
+      ? t("settings_llm_opencode_model_error") : "");
+  }
+  const modelHelp = document.getElementById("llm_cli_model-help");
+  if (modelHelp) {
+    modelHelp.textContent = t(usesOpenCode
+      ? "settings_llm_opencode_model_help" : "settings_llm_cli_model_help");
   }
 }
 
@@ -570,9 +599,28 @@ function renderSettings() {
           ["never", t("settings_llm_mode_never")],
           ["ask", t("settings_llm_mode_ask")],
         ])}
-        ${inputRow("llm_provider", "settings_llm_provider_label", llm.provider)}
-        ${inputRow("llm_model", "settings_llm_model_label", llm.model)}
-        ${inputRow("llm_base_url", "settings_llm_base_url_label", llm.base_url)}
+        ${inputRow("llm_provider", "settings_llm_provider_label", llm.provider, {
+          list: "llm-provider-options", helpKey: "settings_llm_provider_help",
+        })}
+        <datalist id="llm-provider-options">
+          <option value="ollama">Ollama</option>
+          <option value="lmstudio">LM Studio</option>
+          <option value="codex">Codex CLI</option>
+          <option value="claude-code">Claude Code CLI</option>
+          <option value="opencode">OpenCode CLI</option>
+        </datalist>
+        <div id="llm-api-fields">
+          ${inputRow("llm_model", "settings_llm_model_label", llm.model)}
+          ${inputRow("llm_base_url", "settings_llm_base_url_label", llm.base_url)}
+        </div>
+        <div id="llm-cli-fields" hidden>
+          ${inputRow("llm_cli_model", "settings_llm_cli_model_label", llm.cli_model, {
+            helpKey: "settings_llm_cli_model_help",
+          })}
+          ${inputRow("llm_cli_timeout_seconds", "settings_llm_cli_timeout_label", llm.cli_timeout_seconds, {
+            helpKey: "settings_llm_cli_timeout_help",
+          })}
+        </div>
       </div>
     </section>
   `;
@@ -955,36 +1003,42 @@ function selectRow(id, labelKey, selected, options, helpKey = null) {
   `;
 }
 
-function inputRow(id, labelKey, value) {
+function inputRow(id, labelKey, value, { helpKey, list } = {}) {
   return `
     <div class="form-row">
       <label for="${id}">${escapeHtml(t(labelKey))}</label>
-      <input id="${id}" value="${escapeHtml(value || "")}" />
+      <input id="${id}" value="${escapeHtml(value ?? "")}"${list ? ` list="${list}"` : ""}
+        ${helpKey ? `aria-describedby="${id}-help"` : ""} />
+      ${helpKey ? `<p id="${id}-help" class="form-help">${escapeHtml(t(helpKey))}</p>` : ""}
     </div>
   `;
 }
 
 function settingsPayload(modelOverride = null) {
   const settings = settingsValues();
+  const llmValue = field =>
+    document.getElementById(`llm_${field}`)?.value ?? settings.llm_correction?.[field];
+  const providerFields = usesAgentCLI(llmValue("provider")) ? cliLLMFields : httpLLMFields;
   return {
     model: modelOverride || settings.model,
     language: document.getElementById("language")?.value ?? settings.language,
     hotkey: document.getElementById("hotkey")?.dataset.hotkeyValue ?? settings.hotkey,
     output_mode: document.getElementById("output_mode")?.value ?? settings.output_mode,
-    llm_correction: {
-      mode: document.getElementById("llm_mode")?.value ?? settings.llm_correction?.mode,
-      provider: document.getElementById("llm_provider")?.value ?? settings.llm_correction?.provider,
-      model: document.getElementById("llm_model")?.value ?? settings.llm_correction?.model,
-      base_url: document.getElementById("llm_base_url")?.value ?? settings.llm_correction?.base_url,
-    },
+    llm_correction: Object.fromEntries(["mode", "provider", ...providerFields].map(field => [
+      field, llmValue(field),
+    ])),
   };
 }
 
 function bindSettings() {
   bindSpeechCppButtons();
+  updateLLMProviderFields(settingsValues().llm_correction.provider);
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const remember = () => {
       settingsDraft[input.id] = input.value;
+      if (input.id === "llm_provider" || input.id === "llm_cli_model") {
+        updateLLMProviderFields(document.getElementById("llm_provider")?.value);
+      }
       updateSaveFeedback("settings");
     };
     input.addEventListener("input", remember);
@@ -1021,10 +1075,11 @@ function saveState(scope) {
 function settingsHaveChanges() {
   const current = settingsValues();
   const saved = state.settings;
+  const llm = current.llm_correction;
+  const providerFields = usesAgentCLI(llm.provider) ? cliLLMFields : httpLLMFields;
   return ["model", "language", "hotkey", "output_mode"].some(key => current[key] !== saved[key]) ||
-    ["mode", "provider", "model", "base_url"].some(key =>
-      String(current.llm_correction?.[key] ?? "").trim() !==
-      String(saved.llm_correction?.[key] ?? "").trim());
+    ["mode", "provider", ...providerFields].some(key =>
+      String(llm[key] ?? "").trim() !== String(saved.llm_correction?.[key] ?? "").trim());
 }
 
 function dictionaryContent(draft = null) {
@@ -1109,6 +1164,8 @@ function settingsValidationText(errors) {
     "llm_correction.provider": "settings_llm_provider_label",
     "llm_correction.model": "settings_llm_model_label",
     "llm_correction.base_url": "settings_llm_base_url_label",
+    "llm_correction.cli_model": "settings_llm_cli_model_label",
+    "llm_correction.cli_timeout_seconds": "settings_llm_cli_timeout_label",
     "llm_correction.glossary": "settings_llm_glossary_label",
   };
   const fields = [...new Set((errors || []).map((field) => {
@@ -1121,6 +1178,10 @@ function settingsValidationText(errors) {
 
 async function saveSettings(modelOverride = null) {
   if (settingsSaving) {
+    return;
+  }
+  const cliModel = document.getElementById("llm_cli_model");
+  if (cliModel?.required && !cliModel.reportValidity()) {
     return;
   }
   const payload = settingsPayload(modelOverride);
@@ -1143,6 +1204,7 @@ async function saveSettings(modelOverride = null) {
       const saved = result.settings || refreshed.settings;
       const target = key.startsWith("llm_") ? saved?.llm_correction : saved;
       const field = key.startsWith("llm_") ? key.slice(4) : key;
+      if (key.startsWith("llm_") && !Object.hasOwn(payload.llm_correction, field)) continue;
       // The saved value may be normalized. Acknowledge only the sent edit,
       // not a newer draft entered while the save request was in flight.
       if (target?.[field] !== undefined && settingsValueEqual(settingsDraft[key], value)) {
@@ -1192,8 +1254,10 @@ function mergeSavedSettings(saved, scope) {
     for (const key of ["model", "language", "hotkey", "output_mode"]) {
       settings[key] = saved[key];
     }
-    for (const key of ["mode", "provider", "model", "base_url"]) {
-      settings.llm_correction[key] = saved.llm_correction[key];
+    for (const key of ["mode", "provider", ...httpLLMFields, ...cliLLMFields]) {
+      if (Object.hasOwn(saved.llm_correction, key)) {
+        settings.llm_correction[key] = saved.llm_correction[key];
+      }
     }
   }
   state.settings = settings;
