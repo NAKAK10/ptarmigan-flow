@@ -14,6 +14,9 @@ LOGGER = logging.getLogger(__name__)
 # PortAudio's Pa_StopStream can deadlock inside CoreAudio; never let teardown
 # block the caller (and any locks it holds) for longer than this.
 _STREAM_DISPOSE_TIMEOUT_SECONDS = 1.5
+# Once a teardown is abandoned, CoreAudio may keep its HAL mutex locked and
+# Pa_OpenStream then blocks forever; bound opening so callers never hang.
+_STREAM_OPEN_TIMEOUT_SECONDS = 2.0
 
 _BLUETOOTH_INPUT_KEYWORDS = (
     "airpods",
@@ -23,6 +26,10 @@ _BLUETOOTH_INPUT_KEYWORDS = (
     "hfp",
     "headset",
 )
+
+
+class AudioInputUnavailableError(RuntimeError):
+    """Audio input is wedged in CoreAudio; only a process restart recovers it."""
 
 
 class AudioRecorder:
@@ -49,6 +56,7 @@ class AudioRecorder:
         self._recorded_frames = 0
         self._stream: sd.InputStream | None = None
         self._recording = False
+        self._wedged = False
         self._max_frames = self.sample_rate * self.max_record_seconds
 
     @staticmethod
@@ -117,6 +125,7 @@ class AudioRecorder:
         worker.start()
         worker.join(_STREAM_DISPOSE_TIMEOUT_SECONDS)
         if worker.is_alive():
+            self._wedged = True
             LOGGER.warning(
                 "Audio stream teardown appears stuck in CoreAudio after %.1fs; abandoning stream",
                 _STREAM_DISPOSE_TIMEOUT_SECONDS,
@@ -267,13 +276,13 @@ class AudioRecorder:
         )
         return None
 
-    def _ensure_stream(self) -> None:
-        if self._is_stream_active_state(self._stream):
-            return
-        if self._stream is not None:
-            LOGGER.warning("Detected stale audio input stream; reopening input stream")
-            self._dispose_stream()
+    def _raise_if_wedged(self) -> None:
+        if self._wedged:
+            raise AudioInputUnavailableError(
+                "Audio input is wedged in CoreAudio after an abandoned stream teardown"
+            )
 
+    def _open_stream(self) -> sd.InputStream:
         stream_kwargs: dict[str, Any] = {
             "samplerate": self.sample_rate,
             "channels": self.channels,
@@ -289,8 +298,60 @@ class AudioRecorder:
         else:
             LOGGER.info("Using system default input device")
 
-        self._stream = sd.InputStream(**stream_kwargs)
-        self._stream.start()
+        return sd.InputStream(**stream_kwargs)
+
+    def _ensure_stream(self) -> None:
+        self._raise_if_wedged()
+        if self._is_stream_active_state(self._stream):
+            return
+        if self._stream is not None:
+            LOGGER.warning("Detected stale audio input stream; reopening input stream")
+            self._dispose_stream()
+            self._raise_if_wedged()
+
+        result: dict[str, Any] = {}
+        abandoned = threading.Event()
+
+        def open_and_start() -> None:
+            try:
+                stream = self._open_stream()
+                result["stream"] = stream
+                stream.start()
+            except BaseException as exc:
+                result["error"] = exc
+                return
+            if abandoned.is_set():
+                # The caller gave up waiting; do not leak a late-opened stream.
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    LOGGER.debug("Failed to close late-opened audio stream", exc_info=True)
+
+        worker = threading.Thread(target=open_and_start, name="ptarmigan-audio-open", daemon=True)
+        worker.start()
+        worker.join(_STREAM_OPEN_TIMEOUT_SECONDS)
+        if worker.is_alive():
+            abandoned.set()
+            self._wedged = True
+            LOGGER.warning(
+                "Audio stream open appears stuck in CoreAudio after %.1fs; "
+                "audio input is unavailable until restart",
+                _STREAM_OPEN_TIMEOUT_SECONDS,
+            )
+            raise AudioInputUnavailableError("Audio stream open timed out in CoreAudio")
+
+        error = result.get("error")
+        if error is not None:
+            # Keep a constructed-but-unstarted stream so close() disposes it.
+            self._stream = result.get("stream")
+            raise error
+        self._stream = result["stream"]
+
+    @property
+    def is_wedged(self) -> bool:
+        """True once CoreAudio is stuck and no further stream can be opened."""
+        return self._wedged
 
     @property
     def is_recording(self) -> bool:

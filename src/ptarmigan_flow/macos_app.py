@@ -307,7 +307,10 @@ def _run_appkit_app() -> int:
             if self is None:
                 return None
             self.onboarding_flow = OnboardingFlow()
-            self.daemon_controller = InProcessDaemonController(default_config_path())
+            self.daemon_controller = InProcessDaemonController(
+                default_config_path(),
+                on_audio_input_unavailable=self._schedule_audio_wedged_restart,
+            )
             self._hotkey_global_monitor = None
             self._hotkey_local_monitor = None
             self._hotkey_capture_active = False
@@ -1999,6 +2002,20 @@ def _run_appkit_app() -> int:
                 [strings["update_ok_button"]],
             )
             return False
+
+        @objc.python_method
+        def _schedule_audio_wedged_restart(self) -> None:
+            # Called from the daemon thread; restart must run on the main thread.
+            try:
+                self.performSelectorOnMainThread_withObject_waitUntilDone_(
+                    "restartAfterAudioWedge:", None, False
+                )
+            except Exception:
+                LOGGER.exception("Could not schedule restart after audio input wedged")
+
+        def restartAfterAudioWedge_(self, _payload):  # noqa: N802
+            LOGGER.warning("Audio input wedged in CoreAudio; restarting app")
+            self._restart_app()
 
         def pollPermissions_(self, _timer):  # noqa: N802
             self._start_permission_check()

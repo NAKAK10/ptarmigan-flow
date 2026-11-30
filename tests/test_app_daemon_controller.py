@@ -407,7 +407,64 @@ def test_in_process_daemon_controller_forwards_llm_override(monkeypatch, tmp_pat
     finally:
         controller.stop()
 
-    assert build_calls == [{"use_pynput_listener": False, "llm_enabled_override": True}]
+    assert build_calls == [
+        {
+            "use_pynput_listener": False,
+            "llm_enabled_override": True,
+            "on_audio_input_unavailable": None,
+        }
+    ]
+
+
+def test_in_process_daemon_controller_forwards_audio_unavailable_callback(
+    monkeypatch, tmp_path
+) -> None:
+    daemon = _FakeDaemon()
+    build_calls: list[dict[str, object]] = []
+
+    def fake_build_daemon_from_config(config_path, **kwargs) -> _FakeDaemon:
+        build_calls.append(kwargs)
+        return daemon
+
+    monkeypatch.setattr(
+        controller_module, "build_daemon_from_config", fake_build_daemon_from_config
+    )
+
+    def callback() -> None:
+        return None
+
+    controller = InProcessDaemonController(
+        tmp_path / "config.toml", on_audio_input_unavailable=callback
+    )
+    controller.start()
+    try:
+        assert daemon.started.wait(timeout=1.0)
+    finally:
+        controller.stop()
+
+    assert build_calls[0]["on_audio_input_unavailable"] is callback
+
+
+def test_build_daemon_from_config_forwards_audio_unavailable_callback(
+    monkeypatch, tmp_path
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_build(loaded_config: AppConfig, **kwargs) -> _FakeDaemon:
+        del loaded_config
+        captured.update(kwargs)
+        return _FakeDaemon()
+
+    def callback() -> None:
+        return None
+
+    monkeypatch.setattr(controller_module, "ensure_config_exists", lambda path: None)
+    monkeypatch.setattr(controller_module, "load_config", lambda path: AppConfig())
+    monkeypatch.setattr(controller_module, "build_daemon", fake_build)
+
+    build_daemon_from_config(tmp_path / "config.toml", on_audio_input_unavailable=callback)
+
+    assert captured["on_audio_input_unavailable"] is callback
 
 
 @pytest.mark.parametrize(
