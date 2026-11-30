@@ -22,6 +22,7 @@ from ptarmigan_flow import (
     login_item,
     onboarding_strings,
     setup_status,
+    termination_watchdog,
 )
 from ptarmigan_flow import onboarding_flow as onboarding_flow_module
 from ptarmigan_flow.app_daemon_controller import (
@@ -411,6 +412,7 @@ def _run_appkit_app() -> int:
             self._schedule_startup_update_check()
 
         def applicationWillTerminate_(self, _notification):  # noqa: N802
+            watchdog = termination_watchdog.arm_termination_watchdog()
             self._memory_terminated = True
             self._update_terminated = True
             self._cancel_startup_update_check()
@@ -422,6 +424,7 @@ def _run_appkit_app() -> int:
             self._remove_hotkey_event_monitor()
             self.daemon_controller.stop()
             self._install_prepared_update_on_quit()
+            watchdog.disarm()
 
         def applicationDidBecomeActive_(self, _notification):  # noqa: N802
             self._start_permission_check()

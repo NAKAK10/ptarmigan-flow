@@ -11,6 +11,9 @@ import numpy as np
 import sounddevice as sd
 
 LOGGER = logging.getLogger(__name__)
+# PortAudio's Pa_StopStream can deadlock inside CoreAudio; never let teardown
+# block the caller (and any locks it holds) for longer than this.
+_STREAM_DISPOSE_TIMEOUT_SECONDS = 1.5
 
 _BLUETOOTH_INPUT_KEYWORDS = (
     "airpods",
@@ -99,15 +102,25 @@ class AudioRecorder:
         if stream is None:
             return
 
-        try:
-            stream.stop()
-        except Exception:
-            LOGGER.debug("Stream was not active during stop", exc_info=True)
-        finally:
+        def teardown() -> None:
             try:
-                stream.close()
+                stream.stop()
             except Exception:
-                LOGGER.debug("Stream close failed", exc_info=True)
+                LOGGER.debug("Stream was not active during stop", exc_info=True)
+            finally:
+                try:
+                    stream.close()
+                except Exception:
+                    LOGGER.debug("Stream close failed", exc_info=True)
+
+        worker = threading.Thread(target=teardown, name="ptarmigan-audio-dispose", daemon=True)
+        worker.start()
+        worker.join(_STREAM_DISPOSE_TIMEOUT_SECONDS)
+        if worker.is_alive():
+            LOGGER.warning(
+                "Audio stream teardown appears stuck in CoreAudio after %.1fs; abandoning stream",
+                _STREAM_DISPOSE_TIMEOUT_SECONDS,
+            )
 
     @staticmethod
     def _default_input_index() -> int | None:

@@ -1546,3 +1546,34 @@ def test_worker_recovers_from_recoverable_stt_failure(monkeypatch) -> None:
     assert daemon._transcription_in_progress is False
     assert len(daemon._recoverable_stt_failures) == 1
     assert "Recovered from STT timeout" in stderr.getvalue()
+
+
+def test_stop_does_not_hang_when_live_input_lock_is_held_elsewhere(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(daemon_module, "_SHUTDOWN_LIVE_INPUT_LOCK_TIMEOUT_SECONDS", 0.05)
+    daemon = _build_daemon(monkeypatch)
+    holding = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with daemon._live_input_lock:
+            holding.set()
+            release.wait(5.0)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert holding.wait(1.0)
+
+    caplog.set_level(logging.WARNING, logger="ptarmigan_flow.daemon")
+    started = time.monotonic()
+    try:
+        daemon.stop()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0
+        assert daemon._stop_event.is_set()
+        assert daemon._live_input_lock.locked()
+        assert "Live input lock still busy" in caplog.text
+    finally:
+        release.set()
+        holder.join(1.0)
+    assert not daemon._live_input_lock.locked()
