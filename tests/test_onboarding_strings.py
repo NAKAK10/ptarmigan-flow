@@ -322,7 +322,7 @@ def test_required_japanese_translations_are_exact() -> None:
     assert strings["dictionary_candidates_patterns_label"] == (
         "候補の表記（カンマまたは改行区切り）"
     )
-    assert strings["dictionary_patterns_label"] == "パターン（1行に1つ）"
+    assert strings["dictionary_patterns_label"] == "パターン（カンマまたは改行区切り）"
     assert strings["dictionary_no_rules"] == "ルールがありません"
     assert strings["dictionary_add_exact_button"] == "完全一致を追加"
     assert strings["dictionary_add_regex_button"] == "正規表現を追加"

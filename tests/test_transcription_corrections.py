@@ -10,6 +10,7 @@ from ptarmigan_flow.text_processing.corrections import (
     CorrectionRuleSet,
     merge_rulesets,
 )
+from ptarmigan_flow.text_processing.repository import split_regex_patterns
 from ptarmigan_flow.text_processing.service import CorrectionService
 from ptarmigan_flow.transcription_corrections import (
     CorrectionDictionaryError,
@@ -82,6 +83,67 @@ def test_apply_exact_and_regex_rules(tmp_path: Path) -> None:
     assert result.rules.apply("ぷたーみがんふ") == "Ptarmigan Flow"
     assert result.rules.apply("これは ぷたーみがんふろー です") == "これはPtarmigan Flowです"
     assert result.rules.apply("じーぴーてぃー") == "GPT"
+
+
+def test_exact_variants_replace_substrings_inside_utterance(tmp_path: Path) -> None:
+    path = tmp_path / "dictionary.toml"
+    path.write_text(
+        """
+[exact]
+issue = ["一周", "ディッシュ", "一蹴"]
+"Pull Request" = ["プルリク"]
+
+[regex]
+PR = ["プルリク"]
+""".strip(),
+        encoding="utf-8",
+    )
+
+    result = load_corrections_dictionary(path, explicitly_configured=False)
+
+    assert result.rules.apply("一周作成して") == "issue作成して"
+    assert result.rules.apply("ディッシュを一蹴でクローズ") == "issueをissueでクローズ"
+    # Exact rules win over regex rules matching the same span.
+    assert result.rules.apply("プルリク出して") == "Pull Request出して"
+    assert result.rules.apply("関係ない文") == "関係ない文"
+
+
+def test_regex_patterns_accept_comma_separated_input(tmp_path: Path) -> None:
+    path = tmp_path / "dictionary.toml"
+    path.write_text(
+        """
+[regex]
+issue = ["一周, ディッシュ、一蹴"]
+"""
+        + 'date = ["\\\\d{1,2}月, [,，]区切り, (あ,い)"]\n',
+        encoding="utf-8",
+    )
+
+    result = load_corrections_dictionary(path, explicitly_configured=False)
+
+    assert result.rules.regex_count == 6
+    assert [rule.pattern for rule in result.rules.regex_rules][3:] == [
+        "\\d{1,2}月",
+        "[,，]区切り",
+        "(あ,い)",
+    ]
+    assert result.rules.apply("一周作成して") == "issue作成して"
+    assert result.rules.apply("ディッシュと一蹴") == "issueとissue"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("一周, ディッシュ, 一蹴", ["一周", "ディッシュ", "一蹴"]),
+        ("a\nb，c、d", ["a", "b", "c", "d"]),
+        ("\\d{1,2}", ["\\d{1,2}"]),
+        ("[,、]x, y", ["[,、]x", "y"]),
+        ("a\\,b, c", ["a\\,b", "c"]),
+        (" , ,", []),
+    ],
+)
+def test_split_regex_patterns(text: str, expected: list[str]) -> None:
+    assert split_regex_patterns(text) == expected
 
 
 def test_invalid_regex_is_disabled_with_warning(tmp_path: Path) -> None:

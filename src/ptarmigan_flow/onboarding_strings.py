@@ -72,7 +72,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "dictionary_new_exact_rule": "New Exact Rule",
         "dictionary_new_regex_rule": "New Regex Rule",
         "dictionary_no_rules": "No rules yet.",
-        "dictionary_patterns_label": "Patterns (one per line)",
+        "dictionary_patterns_label": "Patterns (comma or newline separated)",
         "dictionary_regex_rules_description": (
             "Text matching any of the regular-expression patterns is replaced with the rule name."
         ),
@@ -367,7 +367,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "dictionary_new_exact_rule": "新しい完全一致ルール",
         "dictionary_new_regex_rule": "新しい正規表現ルール",
         "dictionary_no_rules": "ルールがありません",
-        "dictionary_patterns_label": "パターン（1行に1つ）",
+        "dictionary_patterns_label": "パターン（カンマまたは改行区切り）",
         "dictionary_regex_rules_description": (
             "正規表現パターンに一致したテキストをルール名の表記に置き換えます。"
         ),
@@ -651,7 +651,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "dictionary_new_exact_rule": "新的完全匹配规则",
         "dictionary_new_regex_rule": "新的正则表达式规则",
         "dictionary_no_rules": "暂无规则",
-        "dictionary_patterns_label": "模式（每行一个）",
+        "dictionary_patterns_label": "模式（逗号或换行分隔）",
         "dictionary_regex_rules_description": ("与正则表达式匹配的文本将替换为规则名称的写法。"),
         "dictionary_regex_rules_title": "正则表达式规则",
         "dictionary_save_button": "保存",

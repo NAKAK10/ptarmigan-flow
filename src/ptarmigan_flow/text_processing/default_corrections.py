@@ -12,8 +12,8 @@ from ptarmigan_flow.text_processing.repository import TomlCorrectionRepository
 
 _DEFAULT_SOURCE_LABEL = "<built-in defaults>"
 
-# Whole-utterance replacements. Kept empty: AI-tool names commonly appear
-# mid-sentence, so corrections are expressed as regex substitutions below.
+# Literal substring replacements. Kept empty: the built-in names below need
+# regex alternatives (e.g. optional whitespace), so they live in the regex table.
 DEFAULT_EXACT_TABLE: dict[str, list[str]] = {}
 
 # Substring replacements for common AI-tool names dictated in Japanese.

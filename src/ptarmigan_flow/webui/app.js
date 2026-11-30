@@ -1369,9 +1369,10 @@ function buildDictDraft(dictionary) {
   };
 }
 
-// Exact variants are short comma-friendly tokens, so they display comma-joined
-// and split on commas or newlines. Regex patterns may contain literal commas
-// (e.g. \d{1,2}), so they display and parse one pattern per line only.
+// Exact variants display comma-joined and split on commas or newlines.
+// Regex patterns display one per line but also accept comma-separated input;
+// commas that are part of regex syntax (inside {} [] () or escaped, e.g.
+// \d{1,2}) are kept. Mirrors split_regex_patterns() in repository.py.
 function makeDictRow(section, key, values) {
   const joiner = section === "regex" ? "\n" : ", ";
   return { id: dictRowSeq++, key, valuesText: (values || []).join(joiner), error: null };
@@ -1495,12 +1496,40 @@ function clearDictRowErrorInDom(id) {
 // throughout the editor (see buildDictionaryPayload); mirror that here so
 // duplicate-key grouping stays consistent between live edits and save-time
 // validation. Splitting is section-aware: see the makeDictRow comment.
+function splitRegexPatterns(text) {
+  const separators = new Set([",", "，", "、", "\n", "\r"]);
+  const closing = { ")": "(", "]": "[", "}": "{" };
+  const depth = { "(": 0, "[": 0, "{": 0 };
+  const patterns = [];
+  let current = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      current += text.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    const nested = depth["("] || depth["["] || depth["{"];
+    if (depth["["]) {
+      if (ch === "]") depth["["] -= 1;
+    } else if (ch in depth) {
+      depth[ch] += 1;
+    } else if (ch in closing && depth[closing[ch]]) {
+      depth[closing[ch]] -= 1;
+    } else if (separators.has(ch) && !nested) {
+      patterns.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  patterns.push(current);
+  return patterns;
+}
+
 function parseDictionaryValues(section, valuesText) {
-  const splitter = section === "regex" ? /\n/ : /[,\n]/;
-  return valuesText
-    .split(splitter)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const items = section === "regex" ? splitRegexPatterns(valuesText) : valuesText.split(/[,\n]/);
+  return items.map((item) => item.trim()).filter(Boolean);
 }
 
 function reconcileDuplicateKeyErrors(section) {
