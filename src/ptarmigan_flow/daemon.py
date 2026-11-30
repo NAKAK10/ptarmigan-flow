@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 
@@ -16,7 +16,7 @@ import numpy as np
 
 from ptarmigan_flow._timing import TimedPostProcessor, UtteranceTiming, active_utterance
 from ptarmigan_flow.activity_indicator import create_activity_indicator
-from ptarmigan_flow.audio_recorder import AudioRecorder
+from ptarmigan_flow.audio_recorder import AudioInputUnavailableError, AudioRecorder
 from ptarmigan_flow.config import AppConfig
 from ptarmigan_flow.domain.transcription_session import append_only_delta, has_sufficient_new_audio
 from ptarmigan_flow.hotkey_monitor import HotkeyMonitor
@@ -70,8 +70,12 @@ class PtarmiganFlowDaemon:
         enable_streaming: bool = True,
         activity_indicator: ActivityIndicatorPort | None = None,
         use_pynput_listener: bool = True,
+        on_audio_input_unavailable: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
+        self._on_audio_input_unavailable = on_audio_input_unavailable
+        self._audio_input_unavailable_reported = False
+        self._audio_input_unavailable_lock = threading.Lock()
         self._enable_streaming = enable_streaming
         self._stop_event = threading.Event()
         self._audio_queue: queue.Queue[_QueuedAudio] = queue.Queue()
@@ -332,8 +336,39 @@ class PtarmiganFlowDaemon:
             self._show_recording_indicator()
             self._maybe_start_keydown_warmup()
             LOGGER.info("Recording started")
+        except AudioInputUnavailableError:
+            self._hide_activity_indicator()
+            self._report_audio_input_unavailable()
         except Exception:
             LOGGER.exception("Failed to start recording")
+
+    def _report_audio_input_unavailable(self) -> None:
+        with self._audio_input_unavailable_lock:
+            if self._audio_input_unavailable_reported:
+                return
+            self._audio_input_unavailable_reported = True
+        LOGGER.error(
+            "Audio input is wedged in CoreAudio; recording is unavailable until the app restarts"
+        )
+        callback = self._on_audio_input_unavailable
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            LOGGER.exception("Audio input unavailable callback failed")
+
+    def _report_audio_input_wedged_if_needed(self) -> None:
+        if getattr(self.recorder, "is_wedged", False) is not True:
+            return
+        # Let audio captured before the wedge finish transcribing and typing;
+        # reporting may restart the app.
+        with self._state_lock:
+            if self._transcription_in_progress or self._pending_final_audio is not None:
+                return
+        if not self._audio_queue.empty():
+            return
+        self._report_audio_input_unavailable()
 
     def _on_hotkey_up(self) -> None:
         if self._stop_event.is_set() or not self.recorder.is_recording:
@@ -954,6 +989,7 @@ class PtarmiganFlowDaemon:
                 self._flush_pending_final_audio_if_ready()
                 self._recover_stale_recording_if_needed()
                 self._release_idle_transcriber_resources_if_needed()
+                self._report_audio_input_wedged_if_needed()
                 if self._live_input_enabled() and self.recorder.is_recording:
                     time.sleep(_MAIN_LOOP_ACTIVE_SLEEP_SECONDS)
                 else:

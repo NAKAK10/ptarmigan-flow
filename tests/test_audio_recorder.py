@@ -593,3 +593,146 @@ def test_dispose_stream_abandons_stream_stuck_in_stop(monkeypatch, caplog) -> No
     while not stream.closed and time.monotonic() < deadline:
         time.sleep(0.01)
     assert stream.closed is True
+
+
+def test_start_raises_unavailable_when_stream_open_hangs(monkeypatch) -> None:
+    release = threading.Event()
+
+    class _HangingOpenStream:
+        def __init__(self, **kwargs):
+            del kwargs
+            release.wait(5.0)
+
+        def start(self) -> None:
+            return None
+
+        def stop(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("ptarmigan_flow.audio_recorder.sd.InputStream", _HangingOpenStream)
+    monkeypatch.setattr(audio_recorder_module, "_STREAM_OPEN_TIMEOUT_SECONDS", 0.05)
+
+    recorder = AudioRecorder(
+        sample_rate=16000,
+        channels=1,
+        dtype="float32",
+        max_record_seconds=30,
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(audio_recorder_module.AudioInputUnavailableError):
+            recorder.start()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0
+        assert recorder.is_wedged is True
+        assert recorder.is_recording is False
+        assert recorder._stream is None
+    finally:
+        release.set()
+
+
+def test_start_fails_fast_without_opening_after_abandoned_teardown(monkeypatch) -> None:
+    release = threading.Event()
+
+    class _HangingStopStream:
+        created = 0
+
+        def __init__(self, **kwargs):
+            del kwargs
+            _HangingStopStream.created += 1
+
+        def start(self) -> None:
+            return None
+
+        def stop(self) -> None:
+            release.wait(5.0)
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("ptarmigan_flow.audio_recorder.sd.InputStream", _HangingStopStream)
+    monkeypatch.setattr(audio_recorder_module, "_STREAM_DISPOSE_TIMEOUT_SECONDS", 0.05)
+
+    recorder = AudioRecorder(
+        sample_rate=16000,
+        channels=1,
+        dtype="float32",
+        max_record_seconds=30,
+    )
+    try:
+        recorder.start()
+        assert recorder.is_wedged is False
+        recorder.stop()
+        assert recorder.is_wedged is True
+
+        started = time.monotonic()
+        with pytest.raises(audio_recorder_module.AudioInputUnavailableError):
+            recorder.start()
+
+        assert time.monotonic() - started < 0.05
+        assert _HangingStopStream.created == 1
+        assert recorder.is_recording is False
+    finally:
+        release.set()
+
+
+def test_start_propagates_stream_open_errors_without_wedging(monkeypatch) -> None:
+    class _FailingStream:
+        def __init__(self, **kwargs):
+            del kwargs
+            raise RuntimeError("device unavailable")
+
+    monkeypatch.setattr("ptarmigan_flow.audio_recorder.sd.InputStream", _FailingStream)
+
+    recorder = AudioRecorder(
+        sample_rate=16000,
+        channels=1,
+        dtype="float32",
+        max_record_seconds=30,
+    )
+
+    with pytest.raises(RuntimeError, match="device unavailable"):
+        recorder.start()
+
+    assert recorder.is_wedged is False
+    assert recorder.is_recording is False
+    assert recorder._stream is None
+
+
+def test_start_disposes_stream_when_start_fails(monkeypatch) -> None:
+    class _FailingStartStream:
+        instances: list[_FailingStartStream] = []
+
+        def __init__(self, **kwargs):
+            del kwargs
+            self.closed = False
+            _FailingStartStream.instances.append(self)
+
+        def start(self) -> None:
+            raise RuntimeError("start failed")
+
+        def stop(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr("ptarmigan_flow.audio_recorder.sd.InputStream", _FailingStartStream)
+
+    recorder = AudioRecorder(
+        sample_rate=16000,
+        channels=1,
+        dtype="float32",
+        max_record_seconds=30,
+    )
+
+    with pytest.raises(RuntimeError, match="start failed"):
+        recorder.start()
+
+    assert recorder.is_wedged is False
+    assert recorder._stream is None
+    assert _FailingStartStream.instances[0].closed is True

@@ -286,6 +286,7 @@ def _build_daemon(
     use_pynput_listener: bool | None = None,
     post_processor=None,
     enable_streaming: bool = True,
+    on_audio_input_unavailable=None,
 ) -> daemon_module.PtarmiganFlowDaemon:
     monkeypatch.setattr(daemon_module, "AudioRecorder", _FakeRecorder)
 
@@ -303,6 +304,8 @@ def _build_daemon(
         lambda *_args, **_kwargs: _FakeActivityIndicator(),
     )
     kwargs = {"use_pynput_listener": use_pynput_listener} if use_pynput_listener is not None else {}
+    if on_audio_input_unavailable is not None:
+        kwargs["on_audio_input_unavailable"] = on_audio_input_unavailable
     return daemon_module.PtarmiganFlowDaemon(
         config or AppConfig(),
         post_processor=post_processor,
@@ -377,6 +380,98 @@ def test_hotkey_down_shows_recording_indicator(monkeypatch) -> None:
 
     assert daemon.recorder.start_calls == 1
     assert daemon.activity_indicator.show_recording_calls == 1
+
+
+def test_hotkey_down_reports_wedged_audio_input_once(monkeypatch, caplog) -> None:
+    calls: list[str] = []
+    daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=lambda: calls.append("wedged"))
+
+    def raise_unavailable() -> None:
+        daemon.recorder.start_calls += 1
+        raise audio_recorder_module.AudioInputUnavailableError("wedged")
+
+    daemon.recorder.start = raise_unavailable
+    caplog.set_level(logging.ERROR, logger="ptarmigan_flow.daemon")
+
+    daemon._on_hotkey_down()
+    daemon._on_hotkey_down()
+
+    assert daemon.recorder.start_calls == 2
+    assert calls == ["wedged"]
+    assert daemon.activity_indicator.show_recording_calls == 0
+    assert daemon.activity_indicator.hide_calls >= 1
+    assert "Audio input is wedged" in caplog.text
+    assert "Failed to start recording" not in caplog.text
+
+
+def test_wedged_audio_input_callback_errors_are_logged(monkeypatch, caplog) -> None:
+    def failing_callback() -> None:
+        raise RuntimeError("boom")
+
+    daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=failing_callback)
+
+    def raise_unavailable() -> None:
+        raise audio_recorder_module.AudioInputUnavailableError("wedged")
+
+    daemon.recorder.start = raise_unavailable
+    caplog.set_level(logging.ERROR, logger="ptarmigan_flow.daemon")
+
+    daemon._on_hotkey_down()
+
+    assert "Audio input unavailable callback failed" in caplog.text
+
+
+def test_main_loop_reports_wedged_recorder_proactively_once(monkeypatch) -> None:
+    calls: list[str] = []
+    daemon = _build_daemon(monkeypatch)
+    daemon._on_audio_input_unavailable = lambda: calls.append("wedged")
+    monkeypatch.setattr(daemon_module, "_MAIN_LOOP_IDLE_SLEEP_SECONDS", 0.01)
+    daemon.recorder.is_wedged = True
+    ticks = SimpleNamespace(count=0)
+    original_tick = daemon._report_audio_input_wedged_if_needed
+
+    def counting_tick() -> None:
+        original_tick()
+        ticks.count += 1
+        if ticks.count >= 3:
+            daemon._stop_event.set()
+
+    daemon._report_audio_input_wedged_if_needed = counting_tick
+
+    daemon.run_forever()
+
+    assert ticks.count == 3
+    assert calls == ["wedged"]
+
+
+def test_wedged_report_waits_for_in_flight_transcription(monkeypatch) -> None:
+    calls: list[str] = []
+    daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=lambda: calls.append("wedged"))
+    daemon.recorder.is_wedged = True
+
+    daemon._transcription_in_progress = True
+    daemon._report_audio_input_wedged_if_needed()
+    assert calls == []
+
+    daemon._transcription_in_progress = False
+    daemon._audio_queue.put(object())
+    daemon._report_audio_input_wedged_if_needed()
+    assert calls == []
+
+    daemon._audio_queue.get_nowait()
+    daemon._report_audio_input_wedged_if_needed()
+    assert calls == ["wedged"]
+
+
+def test_main_loop_ignores_recorder_without_wedged_flag(monkeypatch) -> None:
+    calls: list[str] = []
+    daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=lambda: calls.append("wedged"))
+
+    daemon._report_audio_input_wedged_if_needed()
+    daemon.recorder.is_wedged = False
+    daemon._report_audio_input_wedged_if_needed()
+
+    assert calls == []
 
 
 def test_hotkey_down_starts_keydown_warmup_for_cold_backend(monkeypatch) -> None:

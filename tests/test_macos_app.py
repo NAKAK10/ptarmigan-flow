@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import types
@@ -530,7 +531,43 @@ def test_macos_app_uses_in_process_daemon_controller() -> None:
     ) in source
     assert "daemon_run_command" not in source
     assert "    DaemonController,\n" not in source
-    assert "self.daemon_controller = InProcessDaemonController(default_config_path())" in source
+    assert (
+        "self.daemon_controller = InProcessDaemonController(\n"
+        "                default_config_path(),\n"
+        "                on_audio_input_unavailable=self._schedule_audio_wedged_restart,\n"
+        "            )"
+    ) in source
+
+
+def test_macos_app_restarts_on_main_thread_when_audio_input_wedges(monkeypatch, caplog) -> None:
+    class RecordingDaemonController(_StoppedDaemonController):
+        instances: list[RecordingDaemonController] = []
+
+        def __init__(self, _config_path, **kwargs) -> None:
+            super().__init__(_config_path)
+            self.kwargs = kwargs
+            RecordingDaemonController.instances.append(self)
+
+    captured = _capture_app_delegate(monkeypatch, RecordingDaemonController)
+    controller = captured["delegate"]
+    dispatched = []
+    restarts = []
+    controller.performSelectorOnMainThread_withObject_waitUntilDone_ = (
+        lambda selector, payload, wait: dispatched.append((selector, payload, wait))
+    )
+    controller._restart_app = lambda: restarts.append("restart") or True
+
+    callback = RecordingDaemonController.instances[-1].kwargs["on_audio_input_unavailable"]
+    callback()
+
+    assert dispatched == [("restartAfterAudioWedge:", None, False)]
+    assert restarts == []
+
+    caplog.set_level(logging.WARNING, logger="ptarmigan_flow.macos_app")
+    controller.restartAfterAudioWedge_(None)
+
+    assert restarts == ["restart"]
+    assert "Audio input wedged in CoreAudio; restarting app" in caplog.text
 
 
 def test_macos_app_installs_main_thread_nsevent_hotkey_monitor() -> None:
@@ -585,7 +622,7 @@ def test_macos_app_installs_main_thread_nsevent_hotkey_monitor() -> None:
 
 def test_macos_app_right_shift_nsevent_handler_notifies_daemon_controller(monkeypatch) -> None:
     class FakeDaemonController:
-        def __init__(self, _config_path) -> None:
+        def __init__(self, _config_path, **_kwargs) -> None:
             self.is_running = True
             self.events: list[str] = []
 
@@ -645,7 +682,7 @@ def test_macos_app_reconciles_async_daemon_failure_after_monitor_install(
     monkeypatch,
 ) -> None:
     class FakeDaemonController:
-        def __init__(self, _config_path) -> None:
+        def __init__(self, _config_path, **_kwargs) -> None:
             self._is_running = False
             self.last_error: Exception | None = None
             self.start_calls = 0
@@ -724,7 +761,7 @@ def test_macos_app_surfaces_daemon_error_when_start_returns_not_running(
     monkeypatch,
 ) -> None:
     class FakeDaemonController:
-        def __init__(self, _config_path) -> None:
+        def __init__(self, _config_path, **_kwargs) -> None:
             self.is_running = False
             self.last_error: Exception | None = None
             self.start_calls = 0
@@ -871,7 +908,7 @@ def test_macos_app_download_done_event_starts_daemon_only_for_configured_model(
     monkeypatch,
 ) -> None:
     class FakeDaemonController:
-        def __init__(self, _config_path) -> None:
+        def __init__(self, _config_path, **_kwargs) -> None:
             self.is_running = False
 
         def start(self, **_kwargs) -> None:
@@ -1022,7 +1059,7 @@ def test_macos_app_daemon_start_reuses_latest_combined_permission_report(monkeyp
             return FakeTimer()
 
     class FakeInProcessDaemonController:
-        def __init__(self, _config_path) -> None:
+        def __init__(self, _config_path, **_kwargs) -> None:
             self.is_running = False
             self.start_calls = 0
 
@@ -1350,7 +1387,7 @@ def _install_fake_status_menu(controller, language: str = "ja") -> types.SimpleN
 
 
 class _StoppedDaemonController:
-    def __init__(self, _config_path) -> None:
+    def __init__(self, _config_path, **_kwargs) -> None:
         self.is_running = False
 
     def start(self, **_kwargs) -> None:
@@ -2707,7 +2744,7 @@ def test_update_flow_never_queries_login_item(monkeypatch) -> None:
 
 
 class _LLMRecordingDaemonController:
-    def __init__(self, _config_path) -> None:
+    def __init__(self, _config_path, **_kwargs) -> None:
         self.is_running = False
         self.overrides: list[bool | None] = []
 

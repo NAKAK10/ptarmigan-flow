@@ -162,8 +162,14 @@ class DaemonController:
 class InProcessDaemonController:
     """Start and stop the daemon as an in-process background thread."""
 
-    def __init__(self, config_path: Path | str) -> None:
+    def __init__(
+        self,
+        config_path: Path | str,
+        *,
+        on_audio_input_unavailable: Callable[[], None] | None = None,
+    ) -> None:
         self._config_path = Path(config_path)
+        self._on_audio_input_unavailable = on_audio_input_unavailable
         self._daemon: DaemonLike | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -200,6 +206,7 @@ class InProcessDaemonController:
                     self._config_path,
                     use_pynput_listener=False,
                     llm_enabled_override=llm_enabled_override,
+                    on_audio_input_unavailable=self._on_audio_input_unavailable,
                 )
             except Exception as exc:
                 if not stop_requested.is_set():
@@ -287,6 +294,7 @@ def build_daemon(
     post_processor: TextPostProcessor | None = None,
     enable_streaming: bool = True,
     use_pynput_listener: bool = True,
+    on_audio_input_unavailable: Callable[[], None] | None = None,
 ) -> DaemonLike:
     """Build the runtime daemon shared by CLI and macOS app entry points."""
     from ptarmigan_flow.daemon import PtarmiganFlowDaemon
@@ -296,6 +304,7 @@ def build_daemon(
         post_processor=post_processor,
         enable_streaming=enable_streaming,
         use_pynput_listener=use_pynput_listener,
+        on_audio_input_unavailable=on_audio_input_unavailable,
     )
 
 
@@ -304,6 +313,7 @@ def build_daemon_from_config(
     *,
     use_pynput_listener: bool = True,
     llm_enabled_override: bool | None = None,
+    on_audio_input_unavailable: Callable[[], None] | None = None,
 ) -> DaemonLike:
     """Ensure, load, and build a daemon from a config path.
 
@@ -346,4 +356,5 @@ def build_daemon_from_config(
         post_processor=post_processor,
         enable_streaming=enable_streaming,
         use_pynput_listener=use_pynput_listener,
+        on_audio_input_unavailable=on_audio_input_unavailable,
     )
