@@ -10,6 +10,45 @@ from pathlib import Path
 from ptarmigan_flow.text_processing.corrections import CompiledRegexRule, CorrectionRuleSet
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 
+_PATTERN_SEPARATORS = frozenset(",，、\n")
+
+
+def split_regex_patterns(text: str) -> list[str]:
+    """Split user-entered regex text into separate patterns.
+
+    Users list alternatives the same way as exact candidates ("一周, 一蹴"), so
+    top-level commas (",", "，", "、") and newlines separate patterns. Commas
+    that belong to regex syntax are kept: inside ``{}`` (``\\d{1,2}``), ``[]``
+    (``[,、]``) or ``()`` groups, or when escaped (``\\,``).
+    """
+    patterns: list[str] = []
+    current: list[str] = []
+    depth = {"(": 0, "[": 0, "{": 0}
+    closing = {")": "(", "]": "[", "}": "{"}
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            current.append(text[index : index + 2])
+            index += 2
+            continue
+        if depth["["]:
+            if char == "]":
+                depth["["] -= 1
+        elif char in depth:
+            depth[char] += 1
+        elif char in closing and depth[closing[char]]:
+            depth[closing[char]] -= 1
+        elif char in _PATTERN_SEPARATORS and not any(depth.values()):
+            patterns.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    patterns.append("".join(current))
+    return [pattern.strip() for pattern in patterns if pattern.strip()]
+
 
 class CorrectionDictionaryError(ValueError):
     """Raised when dictionary TOML is syntactically or structurally invalid."""
@@ -200,8 +239,13 @@ class TomlCorrectionRepository:
             self._validate_key_and_values(source, "regex", canonical, patterns)
             canonical_text = normalize_transcript_text(str(canonical))
             assert isinstance(patterns, list)
-            for index, pattern in enumerate(patterns):
-                assert isinstance(pattern, str)
+            expanded = [
+                piece
+                for pattern in patterns
+                if isinstance(pattern, str)
+                for piece in split_regex_patterns(pattern)
+            ]
+            for index, pattern in enumerate(expanded):
                 try:
                     compiled = re.compile(pattern)
                 except re.error as exc:

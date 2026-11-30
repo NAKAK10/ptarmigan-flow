@@ -45,10 +45,20 @@ class CorrectionRuleSet(TextPostProcessor):
         if exact_hit is not None:
             return exact_hit
 
-        if not self.regex_rules:
+        if not self.exact_lookup and not self.regex_rules:
             return normalized
 
+        # Exact variants also replace literal occurrences inside a longer
+        # utterance (e.g. "一周作成して" -> "issue作成して"). They get a lower
+        # order than every regex rule so they win ties on identical spans.
         candidates: list[tuple[int, int, int, str]] = []
+        for variant, canonical in self.exact_lookup.items():
+            start = normalized.find(variant)
+            while start != -1:
+                end = start + len(variant)
+                candidates.append((start, end, -1, canonical))
+                start = normalized.find(variant, start + 1)
+
         for rule in self.regex_rules:
             for match in rule.compiled.finditer(normalized):
                 if match.start() == match.end():
