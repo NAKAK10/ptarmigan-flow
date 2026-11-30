@@ -45,6 +45,7 @@ _RECORDING_STARTUP_GRACE_SECONDS = 0.35
 _LIVE_INPUT_STOP_LOCK_TIMEOUT_SECONDS = 0.35
 _PENDING_FINAL_AUDIO_TIMEOUT_SECONDS = 25.0
 _WORKER_LIVE_INPUT_LOCK_TIMEOUT_SECONDS = 2.0
+_SHUTDOWN_LIVE_INPUT_LOCK_TIMEOUT_SECONDS = 2.0
 _LIVE_INPUT_MIN_NEW_AUDIO_SECONDS = 0.1
 _KEYDOWN_WARMUP_COLD_THRESHOLD_SECONDS = 300.0
 _MAIN_LOOP_IDLE_SLEEP_SECONDS = 0.2
@@ -979,12 +980,25 @@ class PtarmiganFlowDaemon:
                 "💨 Backend session stopped (no external server): %s",
                 self.transcriber.backend_summary(),
             )
-        with self._live_input_lock:
+        # A recording teardown stuck in CoreAudio can hold the live input lock
+        # indefinitely; shutdown must still make progress.
+        live_input_acquired = self._live_input_lock.acquire(
+            timeout=_SHUTDOWN_LIVE_INPUT_LOCK_TIMEOUT_SECONDS
+        )
+        if not live_input_acquired:
+            LOGGER.warning(
+                "Live input lock still busy after %.1fs during stop; continuing shutdown",
+                _SHUTDOWN_LIVE_INPUT_LOCK_TIMEOUT_SECONDS,
+            )
+        try:
             with self._state_lock:
                 self._cancel_pending_stop_locked()
                 self._reset_live_state_locked()
                 self._clear_pending_final_audio_locked()
                 self._hotkey_not_pressed_since_monotonic = None
+        finally:
+            if live_input_acquired:
+                self._live_input_lock.release()
         try:
             self.hotkey.stop()
         except Exception:

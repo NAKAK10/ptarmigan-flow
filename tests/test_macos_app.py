@@ -1230,6 +1230,7 @@ def test_macos_app_shutdown_runs_plain_cleanup_steps() -> None:
     ]
 
     assert terminate_lines == [
+        "watchdog = termination_watchdog.arm_termination_watchdog()",
         "self._memory_terminated = True",
         "self._update_terminated = True",
         "self._cancel_startup_update_check()",
@@ -1241,6 +1242,7 @@ def test_macos_app_shutdown_runs_plain_cleanup_steps() -> None:
         "self._remove_hotkey_event_monitor()",
         "self.daemon_controller.stop()",
         "self._install_prepared_update_on_quit()",
+        "watchdog.disarm()",
     ]
 
 

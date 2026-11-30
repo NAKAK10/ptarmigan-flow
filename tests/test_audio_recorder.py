@@ -542,3 +542,54 @@ def test_snapshot_returns_buffer_without_stopping(monkeypatch) -> None:
 
     merged = recorder.stop()
     assert np.allclose(merged[:, 0], np.array([0.1, 0.2], dtype=np.float32))
+
+
+def test_dispose_stream_abandons_stream_stuck_in_stop(monkeypatch, caplog) -> None:
+    release = threading.Event()
+
+    class _HangingStopStream:
+        instances: list[_HangingStopStream] = []
+
+        def __init__(self, **kwargs):
+            del kwargs
+            self.closed = False
+            _HangingStopStream.instances.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def stop(self) -> None:
+            release.wait(5.0)
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr("ptarmigan_flow.audio_recorder.sd.InputStream", _HangingStopStream)
+    monkeypatch.setattr(audio_recorder_module, "_STREAM_DISPOSE_TIMEOUT_SECONDS", 0.05)
+
+    recorder = AudioRecorder(
+        sample_rate=16000,
+        channels=1,
+        dtype="float32",
+        max_record_seconds=30,
+    )
+    recorder.start()
+
+    caplog.set_level(logging.WARNING, logger="ptarmigan_flow.audio_recorder")
+    started = time.monotonic()
+    try:
+        merged = recorder.stop()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0
+        assert merged.shape == (0, 1)
+        assert recorder._stream is None
+        assert "appears stuck in CoreAudio" in caplog.text
+    finally:
+        release.set()
+
+    stream = _HangingStopStream.instances[0]
+    deadline = time.monotonic() + 2.0
+    while not stream.closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert stream.closed is True
