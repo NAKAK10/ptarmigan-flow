@@ -5,6 +5,16 @@ import pytest
 
 from ptarmigan_flow.output_injector import OutputInjector
 
+_REAL_QUARTZ_SHORTCUT = OutputInjector._send_shortcut_via_quartz
+
+
+@pytest.fixture(autouse=True)
+def _no_real_quartz_shortcut(monkeypatch):
+    # Never post a real Cmd+V from tests; individual tests override this.
+    monkeypatch.setattr(
+        OutputInjector, "_send_shortcut_via_quartz", staticmethod(lambda _key, _mods: False)
+    )
+
 
 def test_parse_shortcut() -> None:
     key, modifiers = OutputInjector._parse_shortcut("cmd+shift+v")
@@ -172,3 +182,27 @@ def test_inject_direct_typing_pastes_multiline_text_instead_of_pressing_return(
         'tell application "System Events" to keystroke "v" using {command down}',
     ]
     assert "key code 36" not in str(calls["command"])
+
+
+def test_clipboard_paste_prefers_quartz_shortcut_over_osascript(monkeypatch) -> None:
+    sent: list[tuple[str, list[str]]] = []
+
+    def _fake_quartz(key: str, modifiers: list[str]) -> bool:
+        sent.append((key, modifiers))
+        return True
+
+    def _fail_run(*_args, **_kwargs):
+        pytest.fail("osascript must not run when the Quartz shortcut succeeds")
+
+    monkeypatch.setattr(pyperclip, "copy", lambda _text: None)
+    monkeypatch.setattr(subprocess, "run", _fail_run)
+    monkeypatch.setattr(OutputInjector, "_send_shortcut_via_quartz", staticmethod(_fake_quartz))
+
+    injector = OutputInjector(mode="clipboard_paste", paste_shortcut="cmd+v")
+    assert injector.inject("一行目\n二行目") is True
+    assert sent == [("v", ["command down"])]
+
+
+def test_quartz_shortcut_falls_back_for_keys_without_a_key_code() -> None:
+    # Unmapped keys return before touching Quartz, so AppleScript handles them.
+    assert _REAL_QUARTZ_SHORTCUT("é", ["command down"]) is False
