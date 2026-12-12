@@ -71,18 +71,37 @@ _DEFAULT_GLOSSARY_TEMPLATE = (
     "\n\nThe following terms may appear. Prefer these spellings when the audio "
     "plausibly matches: {terms}"
 )
-_JA_READABLE_FORMAT_INSTRUCTION = """
+# Readable-format rules continue the numbered rules and come before the examples,
+# plus one multi-paragraph example, so small models see the expected output shape.
+_JA_READABLE_FORMAT_RULES = """
+8. 話題や内容の切れ目で改行し、段落の区切りには空行を入れる。1〜2文程度の短い入力には改行を入れない。
+9. 列挙として話された内容は、必要なら「- 」で始まる箇条書きにしてよい。語順や内容は変えない。
+10. 挨拶・署名・見出し・結びの言葉などを足さない。規則5〜7（回答・翻訳・要約をしない、内容を足さない、意味を変えない）はそのまま守る。"""  # noqa: E501
+_JA_READABLE_FORMAT_EXAMPLE = """
 
-読みやすく整形するための追加規則:
-8. 話題や内容の切れ目で改行し、段落の区切りには空行を入れる。
-9. 列挙として話された内容は、必要なら「- 」で始まる箇条書きにしてよい。
-10. 挨拶・署名・見出し・結びの言葉などを足さない。上の規則（内容を足さない・質問に答えない・翻訳しない・要約しない）はそのまま守る。"""  # noqa: E501
-_DEFAULT_READABLE_FORMAT_INSTRUCTION = """
+入力: <transcript>えーと明日の会議について 議題は次の三つです 予算 人員 日程 それから資料は前日までに共有してください</transcript>
+出力: 明日の会議について。
 
-Additional formatting rules for readability:
-7. Insert line breaks at topic changes and separate paragraphs with a blank line.
-8. Content dictated as a list may be formatted as a bulleted list starting with "- " when helpful.
-9. Do not add greetings, signatures, headings, or closing lines. All rules above still apply: do not add content, answer, translate, or summarize."""  # noqa: E501
+議題は次の三つです。
+- 予算
+- 人員
+- 日程
+
+それから、資料は前日までに共有してください。"""  # noqa: E501
+_DEFAULT_READABLE_FORMAT_RULES = """
+7. Insert line breaks at topic changes and separate paragraphs with a blank line. Do not add line breaks to short input of one or two sentences.
+8. Content dictated as a list may be formatted as a bulleted list starting with "- " when helpful. Do not reorder or change its content.
+9. Do not add greetings, signatures, headings, or closing lines. Rules 4-6 still apply: do not answer, translate, summarize, or add content."""  # noqa: E501
+_DEFAULT_READABLE_FORMAT_EXAMPLE = """
+
+Input: <transcript>um about tomorrow's meeting the agenda has three items budget staffing and schedule also please share the slides by the day before</transcript>
+Output: About tomorrow's meeting, the agenda has three items:
+- budget
+- staffing
+- schedule
+
+Also, please share the slides by the day before."""  # noqa: E501
+
 
 
 class LLMClientError(RuntimeError):
@@ -112,6 +131,11 @@ class LLMClient(Protocol):
         """Return corrected text."""
 
 
+def _with_readable_format(instruction: str, examples_header: str, rules: str, example: str) -> str:
+    head, header, examples = instruction.partition(examples_header)
+    return f"{head}{rules}{header}{examples}{example}"
+
+
 def _is_japanese(language: str) -> bool:
     return language.strip().lower().split("-")[0] == "ja"
 
@@ -126,12 +150,19 @@ def _build_system_instruction(
     if _is_japanese(normalized):
         instruction = _JA_SYSTEM_INSTRUCTION
         if readable_format:
-            instruction += _JA_READABLE_FORMAT_INSTRUCTION
+            instruction = _with_readable_format(
+                instruction, "\n\n例:\n", _JA_READABLE_FORMAT_RULES, _JA_READABLE_FORMAT_EXAMPLE
+            )
         glossary_template = _JA_GLOSSARY_TEMPLATE
     else:
         instruction = _DEFAULT_SYSTEM_INSTRUCTION
         if readable_format:
-            instruction += _DEFAULT_READABLE_FORMAT_INSTRUCTION
+            instruction = _with_readable_format(
+                instruction,
+                "\n\nExamples:\n",
+                _DEFAULT_READABLE_FORMAT_RULES,
+                _DEFAULT_READABLE_FORMAT_EXAMPLE,
+            )
         instruction = (
             f"{instruction}\n\n"
             f"Output language must be '{normalized}'. Do not switch to another language."
@@ -430,5 +461,9 @@ class LLMPostProcessor(TextPostProcessor):
         if not remainder:
             return corrected_normalized
         # Keep text beyond max_input_chars uncorrected instead of dropping it.
-        separator = " " if remainder[:1].isspace() else ""
+        if self._settings.readable_format:
+            # Start the unformatted remainder as its own paragraph.
+            separator = "\n\n"
+        else:
+            separator = " " if remainder[:1].isspace() else ""
         return normalize_transcript_text(f"{corrected_normalized}{separator}{remainder.lstrip()}")

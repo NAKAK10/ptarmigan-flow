@@ -481,15 +481,19 @@ def test_readable_format_on_adds_formatting_rules_in_both_languages(monkeypatch)
 
     ja_prompt = captured[0]["payload"]["messages"][0]["content"]
     en_prompt = captured[1]["payload"]["messages"][0]["content"]
-    assert ja_prompt.startswith(llm_module._JA_SYSTEM_INSTRUCTION)
-    assert "段落の区切りには空行を入れる" in ja_prompt
-    assert "箇条書き" in ja_prompt
-    assert "挨拶・署名" in ja_prompt
+    # Rules come before the examples, followed by a multi-paragraph example.
+    assert ja_prompt.index("段落の区切りには空行を入れる") < ja_prompt.index("\n例:")
+    assert ja_prompt.index("挨拶・署名") < ja_prompt.index("\n例:")
+    assert "短い入力には改行を入れない" in ja_prompt
+    assert "\n\n議題は次の三つです。\n- 予算\n" in ja_prompt
     assert ja_prompt.endswith("issue")
-    assert en_prompt.startswith(llm_module._DEFAULT_SYSTEM_INSTRUCTION)
-    assert "separate paragraphs with a blank line" in en_prompt
+    assert en_prompt.index("separate paragraphs with a blank line") < en_prompt.index("Examples:")
     assert "Do not add greetings, signatures" in en_prompt
+    assert "\n- budget\n- staffing\n" in en_prompt
     assert en_prompt.endswith("Do not switch to another language.")
+    for base in (llm_module._JA_SYSTEM_INSTRUCTION, llm_module._DEFAULT_SYSTEM_INSTRUCTION):
+        for line in base.splitlines():
+            assert line in (ja_prompt if base is llm_module._JA_SYSTEM_INSTRUCTION else en_prompt)
 
 
 def test_build_llm_settings_from_config_passes_readable_format() -> None:
@@ -573,4 +577,4 @@ def test_llm_post_processor_keeps_line_breaks_when_appending_remainder(monkeypat
     processor = LLMPostProcessor(_settings("ollama", max_input_chars=60, readable_format=True))
     result = processor.apply("あ" * 40 + "。" + "い" * 40)
 
-    assert result == "最初の段落\n\n次の段落" + "い" * 40
+    assert result == "最初の段落\n\n次の段落\n\n" + "い" * 40

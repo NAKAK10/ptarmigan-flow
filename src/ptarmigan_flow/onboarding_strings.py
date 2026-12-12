@@ -232,8 +232,8 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_readable_format_off": "Off",
         "settings_llm_readable_format_help": (
             "Adds line breaks and paragraphs. Multi-line results are pasted through the "
-            "clipboard in any output mode. Text beyond max_input_chars (default 500 "
-            "characters) is not formatted."
+            "clipboard in any output mode, replacing what you copied. Text beyond "
+            "max_input_chars (default 500 characters) is not formatted."
         ),
         "settings_llm_readable_format_disabled": (
             "Unavailable because LLM correction mode is Never."
@@ -546,8 +546,8 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_readable_format_off": "オフ",
         "settings_llm_readable_format_help": (
             "改行・段落を入れて整えます。改行を含む結果は、出力モードに関係なく"
-            "クリップボード経由で貼り付けます。max_input_chars（既定 500 文字）を"
-            "超えた部分は整形されません。"
+            "クリップボード経由で貼り付けます（コピー中の内容は置き換わります）。"
+            "max_input_chars（既定 500 文字）を超えた部分は整形されません。"
         ),
         "settings_llm_readable_format_disabled": (
             "LLM補正のモードが「使わない」のため使えません。"
@@ -805,7 +805,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_readable_format_on": "开启",
         "settings_llm_readable_format_off": "关闭",
         "settings_llm_readable_format_help": (
-            "添加换行和分段。包含换行的结果无论输出模式如何都会通过剪贴板粘贴。"
+            "添加换行和分段。包含换行的结果无论输出模式如何都会通过剪贴板粘贴（会替换剪贴板中的内容）。"
             "超出 max_input_chars（默认 500 字）的部分不会排版。"
         ),
         "settings_llm_readable_format_disabled": "LLM 修正模式为“不使用”，因此无法使用。",
