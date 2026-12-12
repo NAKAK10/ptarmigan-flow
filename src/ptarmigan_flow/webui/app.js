@@ -511,6 +511,7 @@ function updateSettingsInputsInPlace() {
     input.value = String(target[field] ?? "");
   });
   updateLLMProviderFields(settings.llm_correction.provider);
+  updateReadableFormatField();
   const hotkey = document.getElementById("hotkey");
   if (hotkey) {
     hotkey.dataset.hotkeyValue = settings.hotkey;
@@ -541,6 +542,20 @@ function updateLLMProviderFields(provider) {
     modelHelp.textContent = t(usesOpenCode
       ? "settings_llm_opencode_model_help" : "settings_llm_cli_model_help");
   }
+}
+
+function readableFormatValue(llm) {
+  return String(llm?.readable_format) === "true";
+}
+
+// Formatting is done by the LLM, so it cannot apply while correction is off.
+function updateReadableFormatField() {
+  const input = document.getElementById("llm_readable_format");
+  const note = document.getElementById("llm_readable_format-disabled");
+  const disabled = (document.getElementById("llm_mode")?.value ??
+    settingsValues().llm_correction.mode) === "never";
+  if (input) input.disabled = disabled;
+  if (note) note.hidden = !disabled;
 }
 
 function renderSettings() {
@@ -599,6 +614,16 @@ function renderSettings() {
           ["never", t("settings_llm_mode_never")],
           ["ask", t("settings_llm_mode_ask")],
         ])}
+        <div class="form-row">
+          <label for="llm_readable_format">${escapeHtml(t("settings_llm_readable_format_label"))}</label>
+          <select id="llm_readable_format">
+            ${[["true", t("settings_llm_readable_format_on")], ["false", t("settings_llm_readable_format_off")]]
+              .map(([value, label]) => `<option value="${value}" ${readableFormatValue(llm) === (value === "true") ? "selected" : ""}>${escapeHtml(label)}</option>`)
+              .join("")}
+          </select>
+          <p id="llm_readable_format-disabled" class="form-help" hidden>${escapeHtml(t("settings_llm_readable_format_disabled"))}</p>
+          <p class="form-help">${escapeHtml(t("settings_llm_readable_format_help"))}</p>
+        </div>
         ${inputRow("llm_provider", "settings_llm_provider_label", llm.provider, {
           list: "llm-provider-options", helpKey: "settings_llm_provider_help",
         })}
@@ -1024,21 +1049,26 @@ function settingsPayload(modelOverride = null) {
     language: document.getElementById("language")?.value ?? settings.language,
     hotkey: document.getElementById("hotkey")?.dataset.hotkeyValue ?? settings.hotkey,
     output_mode: document.getElementById("output_mode")?.value ?? settings.output_mode,
-    llm_correction: Object.fromEntries(["mode", "provider", ...providerFields].map(field => [
-      field, llmValue(field),
-    ])),
+    llm_correction: {
+      ...Object.fromEntries(["mode", "provider", ...providerFields].map(field => [
+        field, llmValue(field),
+      ])),
+      readable_format: readableFormatValue({ readable_format: llmValue("readable_format") }),
+    },
   };
 }
 
 function bindSettings() {
   bindSpeechCppButtons();
   updateLLMProviderFields(settingsValues().llm_correction.provider);
+  updateReadableFormatField();
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const remember = () => {
       settingsDraft[input.id] = input.value;
       if (input.id === "llm_provider" || input.id === "llm_cli_model") {
         updateLLMProviderFields(document.getElementById("llm_provider")?.value);
       }
+      if (input.id === "llm_mode") updateReadableFormatField();
       updateSaveFeedback("settings");
     };
     input.addEventListener("input", remember);
@@ -1079,7 +1109,8 @@ function settingsHaveChanges() {
   const providerFields = usesAgentCLI(llm.provider) ? cliLLMFields : httpLLMFields;
   return ["model", "language", "hotkey", "output_mode"].some(key => current[key] !== saved[key]) ||
     ["mode", "provider", ...providerFields].some(key =>
-      String(llm[key] ?? "").trim() !== String(saved.llm_correction?.[key] ?? "").trim());
+      String(llm[key] ?? "").trim() !== String(saved.llm_correction?.[key] ?? "").trim()) ||
+    readableFormatValue(llm) !== readableFormatValue(saved.llm_correction);
 }
 
 function dictionaryContent(draft = null) {
@@ -1166,6 +1197,7 @@ function settingsValidationText(errors) {
     "llm_correction.base_url": "settings_llm_base_url_label",
     "llm_correction.cli_model": "settings_llm_cli_model_label",
     "llm_correction.cli_timeout_seconds": "settings_llm_cli_timeout_label",
+    "llm_correction.readable_format": "settings_llm_readable_format_label",
     "llm_correction.glossary": "settings_llm_glossary_label",
   };
   const fields = [...new Set((errors || []).map((field) => {
@@ -1254,7 +1286,7 @@ function mergeSavedSettings(saved, scope) {
     for (const key of ["model", "language", "hotkey", "output_mode"]) {
       settings[key] = saved[key];
     }
-    for (const key of ["mode", "provider", ...httpLLMFields, ...cliLLMFields]) {
+    for (const key of ["mode", "provider", ...httpLLMFields, ...cliLLMFields, "readable_format"]) {
       if (Object.hasOwn(saved.llm_correction, key)) {
         settings.llm_correction[key] = saved.llm_correction[key];
       }

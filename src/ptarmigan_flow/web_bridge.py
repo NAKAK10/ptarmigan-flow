@@ -351,6 +351,8 @@ class WebBridgeDispatcher:
             llm.provider = provider
             llm.model = str(llm_payload["model"]).strip()
             llm.base_url = str(llm_payload["base_url"]).strip()
+        if "readable_format" in llm_payload:
+            llm.readable_format = llm_payload["readable_format"]
         if "glossary" in llm_payload:
             llm.glossary = list(
                 dict.fromkeys(term.strip() for term in llm_payload["glossary"])
@@ -480,6 +482,7 @@ def _settings_payload(config) -> dict[str, Any]:
             "base_url": str(llm.base_url),
             "cli_model": llm.cli_model,
             "cli_timeout_seconds": llm.cli_timeout_seconds,
+            "readable_format": bool(llm.readable_format),
             "glossary": list(llm.glossary),
         },
     }
@@ -522,6 +525,8 @@ def _validate_llm_payload(payload: dict[str, Any]) -> list[str]:
             valid_timeout = False
         if not valid_timeout:
             errors.append("llm_correction.cli_timeout_seconds")
+    if "readable_format" in payload and not isinstance(payload["readable_format"], bool):
+        errors.append("llm_correction.readable_format")
     if "glossary" in payload:
         errors.extend(_validate_glossary(payload["glossary"]))
     return errors

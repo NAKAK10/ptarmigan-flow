@@ -71,6 +71,18 @@ _DEFAULT_GLOSSARY_TEMPLATE = (
     "\n\nThe following terms may appear. Prefer these spellings when the audio "
     "plausibly matches: {terms}"
 )
+_JA_READABLE_FORMAT_INSTRUCTION = """
+
+読みやすく整形するための追加規則:
+8. 話題や内容の切れ目で改行し、段落の区切りには空行を入れる。
+9. 列挙として話された内容は、必要なら「- 」で始まる箇条書きにしてよい。
+10. 挨拶・署名・見出し・結びの言葉などを足さない。上の規則（内容を足さない・質問に答えない・翻訳しない・要約しない）はそのまま守る。"""  # noqa: E501
+_DEFAULT_READABLE_FORMAT_INSTRUCTION = """
+
+Additional formatting rules for readability:
+7. Insert line breaks at topic changes and separate paragraphs with a blank line.
+8. Content dictated as a list may be formatted as a bulleted list starting with "- " when helpful.
+9. Do not add greetings, signatures, headings, or closing lines. All rules above still apply: do not add content, answer, translate, or summarize."""  # noqa: E501
 
 
 class LLMClientError(RuntimeError):
@@ -89,6 +101,7 @@ class LLMCorrectionSettings:
     language: str
     glossary: list[str] = field(default_factory=list)
     think: str | None = None
+    readable_format: bool = False
 
 
 class LLMClient(Protocol):
@@ -103,15 +116,24 @@ def _is_japanese(language: str) -> bool:
     return language.strip().lower().split("-")[0] == "ja"
 
 
-def _build_system_instruction(language: str, glossary: list[str] | None = None) -> str:
+def _build_system_instruction(
+    language: str,
+    glossary: list[str] | None = None,
+    readable_format: bool = False,
+) -> str:
     normalized = language.strip() or "en"
     terms = [term.strip() for term in glossary or [] if term.strip()]
     if _is_japanese(normalized):
         instruction = _JA_SYSTEM_INSTRUCTION
+        if readable_format:
+            instruction += _JA_READABLE_FORMAT_INSTRUCTION
         glossary_template = _JA_GLOSSARY_TEMPLATE
     else:
+        instruction = _DEFAULT_SYSTEM_INSTRUCTION
+        if readable_format:
+            instruction += _DEFAULT_READABLE_FORMAT_INSTRUCTION
         instruction = (
-            f"{_DEFAULT_SYSTEM_INSTRUCTION}\n\n"
+            f"{instruction}\n\n"
             f"Output language must be '{normalized}'. Do not switch to another language."
         )
         glossary_template = _DEFAULT_GLOSSARY_TEMPLATE
@@ -194,7 +216,9 @@ class OllamaClient:
         self._model = settings.model
         self._timeout_seconds = settings.timeout_seconds
         self._api_key = settings.api_key
-        self._system_instruction = _build_system_instruction(settings.language, settings.glossary)
+        self._system_instruction = _build_system_instruction(
+            settings.language, settings.glossary, settings.readable_format
+        )
         self._think = _resolve_think(settings.think)
 
     def _url(self, path: str) -> str:
@@ -253,7 +277,9 @@ class LMStudioClient:
         self._model = settings.model
         self._timeout_seconds = settings.timeout_seconds
         self._api_key = settings.api_key
-        self._system_instruction = _build_system_instruction(settings.language, settings.glossary)
+        self._system_instruction = _build_system_instruction(
+            settings.language, settings.glossary, settings.readable_format
+        )
 
     def _url(self, path: str) -> str:
         return urljoin(self._base_url, path.lstrip("/"))
@@ -315,7 +341,9 @@ class LMStudioClient:
 class AgentCLIClient:
     def __init__(self, settings: LLMCorrectionSettings) -> None:
         self._settings = settings
-        self._system_instruction = _build_system_instruction(settings.language, settings.glossary)
+        self._system_instruction = _build_system_instruction(
+            settings.language, settings.glossary, settings.readable_format
+        )
 
     def preflight(self) -> None:
         """Defer CLI discovery and authentication to the first correction."""

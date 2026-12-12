@@ -746,3 +746,26 @@ notify_on_error = true
 
     loaded = load_config(cfg_path, allow_legacy_model_size=True)
     assert loaded.stt.model == "moonshine:tiny"
+
+
+def test_readable_format_defaults_off_for_existing_config(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('[text.llm_correction]\nmode = "always"\n', encoding="utf-8")
+
+    assert load_config(cfg_path).text.llm_correction.readable_format is False
+
+
+@pytest.mark.parametrize("fallback_writer", [False, True])
+def test_write_config_round_trips_readable_format(
+    tmp_path: Path, monkeypatch, fallback_writer: bool
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    config = load_config(cfg_path)
+    config.text.llm_correction.readable_format = True
+    if fallback_writer:
+        monkeypatch.setitem(sys.modules, "tomli_w", None)
+
+    write_config(cfg_path, config)
+
+    assert "readable_format = true" in cfg_path.read_text(encoding="utf-8")
+    assert load_config(cfg_path).text.llm_correction.readable_format is True

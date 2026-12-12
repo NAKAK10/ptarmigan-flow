@@ -110,6 +110,7 @@ def build_llm_settings_from_config(
             if str(term).strip()
         ],
         think=None if uses_cli else normalize_optional_secret(getattr(llm_cfg, "think", None)),
+        readable_format=bool(getattr(llm_cfg, "readable_format", False)),
     )
 
 

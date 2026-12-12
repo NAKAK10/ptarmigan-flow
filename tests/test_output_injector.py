@@ -140,3 +140,35 @@ def test_inject_direct_typing_does_not_stage_terminal_handoff_files(tmp_path, mo
     assert calls["command"] is None
     assert not (tmp_path / "last-transcript.txt").exists()
     assert not (tmp_path / "last-transcript.pending.json").exists()
+
+
+@pytest.mark.parametrize("text", ["一行目\n\n二行目", "line one\r\nline two"])
+def test_inject_direct_typing_pastes_multiline_text_instead_of_pressing_return(
+    monkeypatch, text: str
+) -> None:
+    calls: dict[str, object] = {"copy": None, "command": None}
+
+    def _fake_copy(value: str) -> None:
+        calls["copy"] = value
+
+    def _fake_run(command, check: bool):
+        calls["command"] = list(command)
+        assert check is True
+        return subprocess.CompletedProcess(command, 0)
+
+    def _unexpected_typing(_text: str) -> bool:
+        pytest.fail("multi-line text must not be typed key by key")
+
+    monkeypatch.setattr(pyperclip, "copy", _fake_copy)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(OutputInjector, "_send_text_via_quartz", staticmethod(_unexpected_typing))
+
+    injector = OutputInjector(mode="direct_typing", paste_shortcut="cmd+v")
+    assert injector.inject(text) is True
+    assert calls["copy"] == text
+    assert calls["command"] == [
+        "osascript",
+        "-e",
+        'tell application "System Events" to keystroke "v" using {command down}',
+    ]
+    assert "key code 36" not in str(calls["command"])

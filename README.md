@@ -160,6 +160,11 @@ requires a saved provider API key and an explicit `provider/model`. Agent CLIs c
 transcripts and glossary terms to a cloud service.
 See [agent CLI setup and configuration](README.llm.md#agent-cli-correction).
 
+Turn on **Readable formatting** (`[text.llm_correction] readable_format = true`) to have the
+LLM add line breaks and paragraphs. It only works while LLM correction runs. Output with line
+breaks is pasted through the clipboard (replacing its contents) even in `direct_typing` mode so chat apps do not send
+the message early. Text beyond `max_input_chars` (default 500) is not formatted.
+
 ### LLM Correction Glossary
 Register preferred spellings for the LLM correction step (`[text.llm_correction].glossary`):
 

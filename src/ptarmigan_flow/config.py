@@ -149,6 +149,8 @@ class LLMCorrectionConfig(BaseModel):
     max_input_chars: int = 500
     api_key: str | None = None
     enabled_tools: bool = False
+    # Ask the LLM to add line breaks/paragraphs for readability.
+    readable_format: bool = False
     # Preferred spellings of terms that may appear in dictation.
     glossary: list[str] = Field(default_factory=list)
     # Ollama "think" parameter (e.g. "low"); omitted from requests when unset.
@@ -371,6 +373,7 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f"cli_timeout_seconds = {cli_timeout}\n"
             f"max_input_chars = {llm_correction.get('max_input_chars', 500)}\n"
             f"enabled_tools = {str(llm_correction.get('enabled_tools', False)).lower()}\n"
+            f"readable_format = {str(llm_correction.get('readable_format', False)).lower()}\n"
             f"{llm_api_key_line}"
             f"{llm_glossary_line}"
             f"{llm_think_line}"

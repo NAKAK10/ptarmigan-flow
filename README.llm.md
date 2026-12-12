@@ -114,6 +114,10 @@ Key settings:
 - `text.llm_correction.cli_timeout_seconds`: CLI timeout, clamped to `0.5..120.0`, default `30.0`.
 - `text.llm_correction.max_input_chars`: clamped to `50..5000`.
 - `text.llm_correction.enabled_tools`: tool-calling switch for supporting endpoints.
+- `text.llm_correction.readable_format`: `true` asks the LLM to add line breaks/paragraphs (default `false`).
+  Applies only when correction runs (`mode = "always"`, or `ask` answered yes). Output containing
+  line breaks is pasted via the clipboard in every `output.mode`, so `direct_typing` never presses
+  Return (the clipboard is overwritten). Text beyond `max_input_chars` is not formatted.
 - `text.llm_correction.glossary`: preferred term spellings; manage with `pflow glossary list|add|remove`.
 - `stt.model`: backend/model token (`moonshine:tiny`, `moonshine:base`, `granite:<model-id>`, `voxtral:<model-id>`, `mlx:<model-id>`, `vllm:<model-id>`).
 - `stt.idle_shutdown_seconds`: idle seconds before releasing backend resources (`30.0` default, clamped to `>=0.0`, `0` disables idle shutdown).
