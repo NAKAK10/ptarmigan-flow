@@ -18,6 +18,7 @@ from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 LOGGER = logging.getLogger(__name__)
 _CIRCUIT_BREAK_SECONDS = 30.0
 _SPLIT_BOUNDARY_CHARS = ("。", "！", "？", ".", "!", "?", " ", "\n")
+_SENTENCE_END_CHARS = frozenset("。！？.!?")
 _TRANSCRIPT_OPEN_TAG = "<transcript>"
 _TRANSCRIPT_CLOSE_TAG = "</transcript>"
 _JA_SYSTEM_INSTRUCTION = """\
@@ -461,8 +462,12 @@ class LLMPostProcessor(TextPostProcessor):
         if not remainder:
             return corrected_normalized
         # Keep text beyond max_input_chars uncorrected instead of dropping it.
-        if self._settings.readable_format:
-            # Start the unformatted remainder as its own paragraph.
+        at_sentence_end = (
+            limited.rstrip()[-1:] in _SENTENCE_END_CHARS or remainder[:1] in ("\n", "\r")
+        )
+        if self._settings.readable_format and at_sentence_end:
+            # Start the unformatted remainder as its own paragraph, but only
+            # when the cut is at a sentence end, never mid-sentence or mid-word.
             separator = "\n\n"
         else:
             separator = " " if remainder[:1].isspace() else ""

@@ -578,3 +578,25 @@ def test_llm_post_processor_keeps_line_breaks_when_appending_remainder(monkeypat
     result = processor.apply("あ" * 40 + "。" + "い" * 40)
 
     assert result == "最初の段落\n\n次の段落\n\n" + "い" * 40
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "please share the quarterly budget report with the team today",
+            "please share the quarterly budget report with the team today",
+        ),
+        ("あ" * 50, "あ" * 50),
+        ("あ" * 30 + "\n" + "い" * 20, "あ" * 30 + "\n\n" + "い" * 20),
+    ],
+)
+def test_llm_post_processor_does_not_break_paragraph_mid_sentence(
+    monkeypatch, text: str, expected: str
+) -> None:
+    client = _RecordingClient(lambda value: value)
+    monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
+
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=40, readable_format=True))
+
+    assert processor.apply(text) == expected
