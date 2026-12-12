@@ -81,9 +81,7 @@ _JA_READABLE_FORMAT_RULES = """
 _JA_READABLE_FORMAT_EXAMPLE = """
 
 入力: <transcript>えーと明日の会議について 議題は次の三つです 予算 人員 日程 それから資料は前日までに共有してください</transcript>
-出力: 明日の会議について。
-
-議題は次の三つです。
+出力: 明日の会議について、議題は次の三つです。
 - 予算
 - 人員
 - 日程
