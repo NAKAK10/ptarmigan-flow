@@ -22,6 +22,14 @@ APPLE_MODIFIERS = {
     "shift": "shift down",
 }
 
+# macOS virtual key codes (key positions, same on US and JIS keyboards).
+_MAC_KEY_CODES = {
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+    "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+    "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31,
+    "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+}  # fmt: skip
+
 
 class OutputInjector:
     """Inject transcription text into currently focused app."""
@@ -47,8 +55,52 @@ class OutputInjector:
             raise ValueError("Paste shortcut key must be a single character")
         return key, modifiers
 
+    @staticmethod
+    def _send_shortcut_via_quartz(key: str, modifiers: list[str]) -> bool:
+        key_code = _MAC_KEY_CODES.get(key)
+        if key_code is None:
+            return False
+        try:
+            from Quartz import (
+                CGEventCreateKeyboardEvent,
+                CGEventPost,
+                CGEventSetFlags,
+                kCGEventFlagMaskAlternate,
+                kCGEventFlagMaskCommand,
+                kCGEventFlagMaskControl,
+                kCGEventFlagMaskShift,
+                kCGHIDEventTap,
+            )
+        except Exception:
+            return False
+
+        flag_by_modifier = {
+            "command down": kCGEventFlagMaskCommand,
+            "control down": kCGEventFlagMaskControl,
+            "option down": kCGEventFlagMaskAlternate,
+            "shift down": kCGEventFlagMaskShift,
+        }
+        flags = 0
+        for modifier in modifiers:
+            flags |= flag_by_modifier[modifier]
+        try:
+            key_down = CGEventCreateKeyboardEvent(None, key_code, True)
+            key_up = CGEventCreateKeyboardEvent(None, key_code, False)
+            CGEventSetFlags(key_down, flags)
+            CGEventSetFlags(key_up, flags)
+            CGEventPost(kCGHIDEventTap, key_down)
+            CGEventPost(kCGHIDEventTap, key_up)
+            return True
+        except Exception:
+            LOGGER.debug("Quartz paste shortcut failed; fallback to AppleScript", exc_info=True)
+            return False
+
     def _send_shortcut(self) -> None:
         key, modifiers = self._parse_shortcut(self.paste_shortcut)
+        # Posting the key event directly takes milliseconds; launching osascript
+        # takes 0.2-1s per paste (several seconds on the first one).
+        if self._send_shortcut_via_quartz(key, modifiers):
+            return
         modifiers_script = ", ".join(modifiers)
 
         if modifiers_script:
