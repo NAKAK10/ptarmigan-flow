@@ -23,7 +23,7 @@ def _settings(
     max_input_chars: int = 500,
     glossary: list[str] | None = None,
     think: str | None = None,
-    readable_format: bool = False,
+    readable_format: str = "off",
 ) -> LLMCorrectionSettings:
     return LLMCorrectionSettings(
         provider=provider,
@@ -471,13 +471,17 @@ def test_readable_format_off_keeps_existing_system_prompts() -> None:
         f"{llm_module._DEFAULT_SYSTEM_INSTRUCTION}\n\n"
         "Output language must be 'en'. Do not switch to another language."
     )
+    for language in ("ja", "en"):
+        assert llm_module._build_system_instruction(
+            language, readable_format="off"
+        ) == llm_module._build_system_instruction(language)
 
 
-def test_readable_format_on_adds_formatting_rules_in_both_languages(monkeypatch) -> None:
+def test_readable_format_email_adds_formatting_rules_in_both_languages(monkeypatch) -> None:
     captured = _capture_requests(monkeypatch, {"message": {"content": "ok"}})
 
-    OllamaClient(_settings("ollama", readable_format=True, glossary=["issue"])).correct("a")
-    OllamaClient(_settings("ollama", language="en", readable_format=True)).correct("b")
+    OllamaClient(_settings("ollama", readable_format="email", glossary=["issue"])).correct("a")
+    OllamaClient(_settings("ollama", language="en", readable_format="email")).correct("b")
 
     ja_prompt = captured[0]["payload"]["messages"][0]["content"]
     en_prompt = captured[1]["payload"]["messages"][0]["content"]
@@ -485,15 +489,44 @@ def test_readable_format_on_adds_formatting_rules_in_both_languages(monkeypatch)
     assert ja_prompt.index("段落の区切りには空行を入れる") < ja_prompt.index("\n例:")
     assert ja_prompt.index("挨拶・署名") < ja_prompt.index("\n例:")
     assert "短い入力には改行を入れない" in ja_prompt
+    assert "本題との間に空行を入れる" in ja_prompt
+    assert "出力: お疲れ様です。田中です。\n\n今回の案件に関しまして" in ja_prompt
     assert "出力: 明日の会議について、議題は次の三つです。\n- 予算\n" in ja_prompt
     assert ja_prompt.endswith("issue")
     assert en_prompt.index("separate paragraphs with a blank line") < en_prompt.index("Examples:")
     assert "Do not add greetings, signatures" in en_prompt
+    assert "self-introduction" in en_prompt
     assert "\n- budget\n- staffing\n" in en_prompt
     assert en_prompt.endswith("Do not switch to another language.")
     for base in (llm_module._JA_SYSTEM_INSTRUCTION, llm_module._DEFAULT_SYSTEM_INSTRUCTION):
         for line in base.splitlines():
             assert line in (ja_prompt if base is llm_module._JA_SYSTEM_INSTRUCTION else en_prompt)
+
+
+def test_readable_format_chat_adds_line_per_sentence_rules_in_both_languages(
+    monkeypatch,
+) -> None:
+    captured = _capture_requests(monkeypatch, {"message": {"content": "ok"}})
+
+    OllamaClient(_settings("ollama", readable_format="chat")).correct("a")
+    OllamaClient(_settings("ollama", language="en", readable_format="chat")).correct("b")
+
+    ja_prompt = captured[0]["payload"]["messages"][0]["content"]
+    en_prompt = captured[1]["payload"]["messages"][0]["content"]
+    assert ja_prompt.index("1文ごとに改行する") < ja_prompt.index("\n例:")
+    assert ja_prompt.index("挨拶・署名") < ja_prompt.index("\n例:")
+    assert "段落の区切りには空行を入れる" not in ja_prompt
+    assert "出力: 明日の会議について、議題は次の三つです。\n- 予算\n" in ja_prompt
+    assert (
+        "出力: お疲れ様です。田中です。\n"
+        "今回の案件ですけど、見積もりは問題ないので、そのまま進めてください。\n"
+        "あと、スケジュールは来週改めて連絡します。\n"
+        "よろしくお願いします。"
+    ) in ja_prompt
+    assert en_prompt.index("Put each sentence on its own line") < en_prompt.index("Examples:")
+    assert "separate paragraphs with a blank line" not in en_prompt
+    assert "Output: Hi all, this is Alex.\nThe estimate looks fine" in en_prompt
+    assert en_prompt.endswith("Do not switch to another language.")
 
 
 def test_build_llm_settings_from_config_passes_readable_format() -> None:
@@ -503,11 +536,15 @@ def test_build_llm_settings_from_config_passes_readable_format() -> None:
     config = AppConfig()
     default = build_llm_settings_from_config(config, config.text.llm_correction)
     assert default is not None
-    assert default.readable_format is False
-    config.text.llm_correction.readable_format = True
+    assert default.readable_format == "off"
+    config.text.llm_correction.readable_format = "chat"
     settings = build_llm_settings_from_config(config, config.text.llm_correction)
     assert settings is not None
-    assert settings.readable_format is True
+    assert settings.readable_format == "chat"
+    config.text.llm_correction.readable_format = True
+    legacy = build_llm_settings_from_config(config, config.text.llm_correction)
+    assert legacy is not None
+    assert legacy.readable_format == "email"
 
 
 def test_agent_cli_receives_formatting_rules_when_readable_format_is_on(
@@ -563,7 +600,7 @@ def test_llm_post_processor_keeps_line_breaks_between_japanese_text(monkeypatch)
     client = _RecordingClient(lambda _text: "会議について\n\n資料を送ります\n- 議事録")
     monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
 
-    processor = LLMPostProcessor(_settings("ollama", readable_format=True))
+    processor = LLMPostProcessor(_settings("ollama", readable_format="email"))
 
     assert processor.apply("会議について 資料を送ります 議事録") == (
         "会議について\n\n資料を送ります\n- 議事録"
@@ -574,10 +611,20 @@ def test_llm_post_processor_keeps_line_breaks_when_appending_remainder(monkeypat
     client = _RecordingClient(lambda _text: "最初の段落\n\n次の段落")
     monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
 
-    processor = LLMPostProcessor(_settings("ollama", max_input_chars=60, readable_format=True))
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=60, readable_format="email"))
     result = processor.apply("あ" * 40 + "。" + "い" * 40)
 
     assert result == "最初の段落\n\n次の段落\n\n" + "い" * 40
+
+
+def test_llm_post_processor_starts_chat_remainder_on_new_line(monkeypatch) -> None:
+    client = _RecordingClient(lambda _text: "最初の文。\n次の文。")
+    monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
+
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=60, readable_format="chat"))
+    result = processor.apply("あ" * 40 + "。" + "い" * 40)
+
+    assert result == "最初の文。\n次の文。\n" + "い" * 40
 
 
 @pytest.mark.parametrize(
@@ -597,6 +644,6 @@ def test_llm_post_processor_does_not_break_paragraph_mid_sentence(
     client = _RecordingClient(lambda value: value)
     monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
 
-    processor = LLMPostProcessor(_settings("ollama", max_input_chars=40, readable_format=True))
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=40, readable_format="email"))
 
     assert processor.apply(text) == expected

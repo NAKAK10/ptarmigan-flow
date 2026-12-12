@@ -114,7 +114,9 @@ Key settings:
 - `text.llm_correction.cli_timeout_seconds`: CLI timeout, clamped to `0.5..120.0`, default `30.0`.
 - `text.llm_correction.max_input_chars`: clamped to `50..5000`.
 - `text.llm_correction.enabled_tools`: tool-calling switch for supporting endpoints.
-- `text.llm_correction.readable_format`: `true` asks the LLM to add line breaks/paragraphs (default `false`).
+- `text.llm_correction.readable_format`: `"off"` (default), `"email"` (greeting on its own line,
+  blank lines between paragraphs), or `"chat"` (one sentence per line, blank lines only at topic
+  changes). Legacy `true`/`false` are accepted (`true` means `"email"`).
   Applies only when correction runs (`mode = "always"`, or `ask` answered yes). Output containing
   line breaks is pasted via the clipboard in every `output.mode`, so `direct_typing` never presses
   Return (the clipboard is overwritten). Text beyond `max_input_chars` is not formatted.

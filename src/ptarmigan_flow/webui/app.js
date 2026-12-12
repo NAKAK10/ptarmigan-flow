@@ -508,7 +508,8 @@ function updateSettingsInputsInPlace() {
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const target = input.id.startsWith("llm_") ? settings.llm_correction : settings;
     const field = input.id.startsWith("llm_") ? input.id.slice(4) : input.id;
-    input.value = String(target[field] ?? "");
+    input.value = input.id === "llm_readable_format"
+      ? readableFormatValue(target) : String(target[field] ?? "");
   });
   updateLLMProviderFields(settings.llm_correction.provider);
   updateReadableFormatField();
@@ -544,8 +545,13 @@ function updateLLMProviderFields(provider) {
   }
 }
 
+const readableFormatStyles = ["off", "email", "chat"];
+
+// Older configs stored a bool; true meant the paragraph (email) style.
 function readableFormatValue(llm) {
-  return String(llm?.readable_format) === "true";
+  const value = String(llm?.readable_format ?? "off").trim().toLowerCase();
+  if (value === "true") return "email";
+  return readableFormatStyles.includes(value) ? value : "off";
 }
 
 // Formatting is done by the LLM, so it cannot apply while correction is off.
@@ -617,8 +623,11 @@ function renderSettings() {
         <div class="form-row">
           <label for="llm_readable_format">${escapeHtml(t("settings_llm_readable_format_label"))}</label>
           <select id="llm_readable_format">
-            ${[["true", t("settings_llm_readable_format_on")], ["false", t("settings_llm_readable_format_off")]]
-              .map(([value, label]) => `<option value="${value}" ${readableFormatValue(llm) === (value === "true") ? "selected" : ""}>${escapeHtml(label)}</option>`)
+            ${[
+              ["off", t("settings_llm_readable_format_off")],
+              ["email", t("settings_llm_readable_format_email")],
+              ["chat", t("settings_llm_readable_format_chat")],
+            ].map(([value, label]) => `<option value="${value}" ${readableFormatValue(llm) === value ? "selected" : ""}>${escapeHtml(label)}</option>`)
               .join("")}
           </select>
           <p id="llm_readable_format-disabled" class="form-help" hidden>${escapeHtml(t("settings_llm_readable_format_disabled"))}</p>

@@ -10,7 +10,7 @@ import shutil
 import tomllib
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -44,7 +44,20 @@ CLI_LLM_PROVIDERS = {
 CLI_LLM_TIMEOUT_DEFAULT = 30.0
 CLI_LLM_TIMEOUT_MIN = 0.5
 CLI_LLM_TIMEOUT_MAX = 120.0
+READABLE_FORMAT_STYLES = ("off", "email", "chat")
 _OPENCODE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*")
+
+
+def normalize_readable_format(value: object) -> str:
+    """Return the readable-format style, mapping legacy bools (true -> email)."""
+    if isinstance(value, bool):
+        return "email" if value else "off"
+    if isinstance(value, str):
+        style = value.strip().lower()
+        style = {"true": "email", "false": "off"}.get(style, style)
+        if style in READABLE_FORMAT_STYLES:
+            return style
+    raise ValueError(f"readable_format must be one of {', '.join(READABLE_FORMAT_STYLES)}")
 
 
 def is_opencode_model(value: object) -> bool:
@@ -149,8 +162,8 @@ class LLMCorrectionConfig(BaseModel):
     max_input_chars: int = 500
     api_key: str | None = None
     enabled_tools: bool = False
-    # Ask the LLM to add line breaks/paragraphs for readability.
-    readable_format: bool = False
+    # Line-break style the LLM applies for readability: "off", "email", or "chat".
+    readable_format: Literal["off", "email", "chat"] = "off"
     # Preferred spellings of terms that may appear in dictation.
     glossary: list[str] = Field(default_factory=list)
     # Ollama "think" parameter (e.g. "low"); omitted from requests when unset.
@@ -162,6 +175,11 @@ class LLMCorrectionConfig(BaseModel):
         if not math.isfinite(value):
             return CLI_LLM_TIMEOUT_DEFAULT
         return min(max(value, CLI_LLM_TIMEOUT_MIN), CLI_LLM_TIMEOUT_MAX)
+
+    @field_validator("readable_format", mode="before")
+    @classmethod
+    def _coerce_readable_format(cls, value: Any) -> Any:
+        return normalize_readable_format(value)
 
     @field_validator("think", mode="before")
     @classmethod
@@ -284,6 +302,15 @@ def _normalize_stt_model(value: str) -> str:
 
 def _dump_toml(data: dict[str, Any]) -> str:
     """Serialize TOML without requiring optional dependencies."""
+    text_cfg = data.get("text")
+    llm_cfg = text_cfg.get("llm_correction") if isinstance(text_cfg, dict) else None
+    readable_format = "off"
+    if isinstance(llm_cfg, dict):
+        readable_format = normalize_readable_format(llm_cfg.get("readable_format", "off"))
+        data = {
+            **data,
+            "text": {**text_cfg, "llm_correction": {**llm_cfg, "readable_format": readable_format}},
+        }
     try:
         import tomli_w
 
@@ -373,7 +400,7 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f"cli_timeout_seconds = {cli_timeout}\n"
             f"max_input_chars = {llm_correction.get('max_input_chars', 500)}\n"
             f"enabled_tools = {str(llm_correction.get('enabled_tools', False)).lower()}\n"
-            f"readable_format = {str(llm_correction.get('readable_format', False)).lower()}\n"
+            f"readable_format = {_toml_string(readable_format)}\n"
             f"{llm_api_key_line}"
             f"{llm_glossary_line}"
             f"{llm_think_line}"

@@ -164,7 +164,8 @@ REQUIRED_KEYS = {
     "settings_llm_readable_format_help",
     "settings_llm_readable_format_label",
     "settings_llm_readable_format_off",
-    "settings_llm_readable_format_on",
+    "settings_llm_readable_format_email",
+    "settings_llm_readable_format_chat",
     "settings_llm_glossary_label",
     "settings_llm_glossary_help",
     "settings_llm_mode_always",
@@ -275,6 +276,22 @@ def test_glossary_labels_and_help_explain_preferred_spellings_with_llm_correctio
         strings = onboarding_strings.strings_for(language)
         assert strings["settings_llm_glossary_label"] == label
         assert strings["settings_llm_glossary_help"] == help_text
+
+
+def test_readable_format_style_labels_are_exact() -> None:
+    expected = {
+        "en": ("Off", "Email style (paragraphs)", "Chat style (more line breaks)"),
+        "ja": ("オフ", "メール向け（段落を空行で区切る）", "チャット向け（1文ごとに改行）"),
+        "zh": ("关闭", "邮件风格（分段）", "聊天风格（逐句换行）"),
+    }
+    for language, labels in expected.items():
+        strings = onboarding_strings.strings_for(language)
+        assert (
+            strings["settings_llm_readable_format_off"],
+            strings["settings_llm_readable_format_email"],
+            strings["settings_llm_readable_format_chat"],
+        ) == labels
+        assert "settings_llm_readable_format_on" not in strings
 
 
 def test_required_japanese_translations_are_exact() -> None:

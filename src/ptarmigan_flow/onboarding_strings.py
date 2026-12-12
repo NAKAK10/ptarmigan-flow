@@ -228,10 +228,14 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_cli_timeout_label": "CLI timeout (seconds)",
         "settings_llm_cli_timeout_help": "0.5–120 seconds. The default is 30 seconds.",
         "settings_llm_readable_format_label": "Readable formatting",
-        "settings_llm_readable_format_on": "On",
         "settings_llm_readable_format_off": "Off",
+        "settings_llm_readable_format_email": "Email style (paragraphs)",
+        "settings_llm_readable_format_chat": "Chat style (more line breaks)",
         "settings_llm_readable_format_help": (
-            "Adds line breaks and paragraphs. Multi-line results are pasted through the "
+            "Email style puts the greeting on its own line and separates paragraphs "
+            "with blank lines. Chat style puts one sentence per line and adds blank "
+            "lines only when the topic changes. A short single sentence stays on one "
+            "line. Multi-line results are pasted through the "
             "clipboard in any output mode, replacing what you copied. Text beyond "
             "max_input_chars (default 500 characters) is not formatted."
         ),
@@ -542,10 +546,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_cli_timeout_label": "CLI タイムアウト（秒）",
         "settings_llm_cli_timeout_help": "0.5〜120 秒。既定値は 30 秒です。",
         "settings_llm_readable_format_label": "読みやすく整形（改行・段落）",
-        "settings_llm_readable_format_on": "オン",
         "settings_llm_readable_format_off": "オフ",
+        "settings_llm_readable_format_email": "メール向け（段落を空行で区切る）",
+        "settings_llm_readable_format_chat": "チャット向け（1文ごとに改行）",
         "settings_llm_readable_format_help": (
-            "改行・段落を入れて整えます。改行を含む結果は、出力モードに関係なく"
+            "メール向けは冒頭の挨拶を独立した行にし、段落の間を空行で区切ります。"
+            "チャット向けは1文ごとに改行し、話題が変わるところだけ空行を入れます。"
+            "短い1文はそのまま1行にします。改行を含む結果は、出力モードに関係なく"
             "クリップボード経由で貼り付けます（コピー中の内容は置き換わります）。"
             "max_input_chars（既定 500 文字）を超えた部分は整形されません。"
         ),
@@ -802,10 +809,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_cli_timeout_label": "CLI 超时（秒）",
         "settings_llm_cli_timeout_help": "0.5–120 秒，默认为 30 秒。",
         "settings_llm_readable_format_label": "易读排版（换行・分段）",
-        "settings_llm_readable_format_on": "开启",
         "settings_llm_readable_format_off": "关闭",
+        "settings_llm_readable_format_email": "邮件风格（分段）",
+        "settings_llm_readable_format_chat": "聊天风格（逐句换行）",
         "settings_llm_readable_format_help": (
-            "添加换行和分段。包含换行的结果无论输出模式如何都会通过剪贴板粘贴（会替换剪贴板中的内容）。"
+            "邮件风格会将开头的问候单独成行，并用空行分隔段落。"
+            "聊天风格每句话换一行，只在话题转换处插入空行。短的单句保持一行。"
+            "包含换行的结果无论输出模式如何都会通过剪贴板粘贴（会替换剪贴板中的内容）。"
             "超出 max_input_chars（默认 500 字）的部分不会排版。"
         ),
         "settings_llm_readable_format_disabled": "LLM 修正模式为“不使用”，因此无法使用。",

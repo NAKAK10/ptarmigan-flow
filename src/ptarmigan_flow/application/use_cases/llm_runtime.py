@@ -6,7 +6,11 @@ import logging
 import os
 from collections.abc import Callable
 
-from ptarmigan_flow.config import CLI_LLM_PROVIDERS, CLI_LLM_TIMEOUT_DEFAULT
+from ptarmigan_flow.config import (
+    CLI_LLM_PROVIDERS,
+    CLI_LLM_TIMEOUT_DEFAULT,
+    normalize_readable_format,
+)
 from ptarmigan_flow.launchd import LAUNCH_AGENT_LABEL, LAUNCHD_LLM_ENABLED_ENV
 from ptarmigan_flow.text_processing.interfaces import ChainedTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.llm import (
@@ -110,7 +114,7 @@ def build_llm_settings_from_config(
             if str(term).strip()
         ],
         think=None if uses_cli else normalize_optional_secret(getattr(llm_cfg, "think", None)),
-        readable_format=bool(getattr(llm_cfg, "readable_format", False)),
+        readable_format=normalize_readable_format(getattr(llm_cfg, "readable_format", "off")),
     )
 
 

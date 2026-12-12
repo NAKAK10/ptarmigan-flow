@@ -119,12 +119,15 @@ max_input_chars = 500
 # api_key = "sk-..."
 # Enable tool calling only when using a model/server that supports it.
 enabled_tools = false
-# Ask the LLM to add line breaks, paragraphs, and (when dictated as a list) bullets.
+# Ask the LLM to add line breaks, paragraphs, and (when dictated as a list) bullets:
+# "off" | "email" (greeting on its own line, blank lines between paragraphs)
+# | "chat" (one sentence per line, blank lines only at topic changes).
+# Legacy true/false are still accepted (true means "email").
 # Only applies when correction runs (mode = "always", or "ask" answered yes).
 # Multi-line output is pasted through the clipboard even with output.mode = "direct_typing",
 # so Return is never pressed (chat apps would send the message); this replaces the clipboard.
 # Text beyond max_input_chars is appended uncorrected as its own paragraph (not formatted).
-readable_format = false
+readable_format = "off"
 # Preferred spellings of terms that may appear in dictation (passed to the LLM as hints).
 # glossary = ["issue", "PR", "Ollama"]
 # Ollama "think" parameter for reasoning models: "low" | "medium" | "high" | "true" | "false".

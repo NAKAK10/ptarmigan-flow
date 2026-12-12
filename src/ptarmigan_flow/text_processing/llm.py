@@ -73,12 +73,22 @@ _DEFAULT_GLOSSARY_TEMPLATE = (
     "plausibly matches: {terms}"
 )
 # Readable-format rules continue the numbered rules and come before the examples,
-# plus one multi-paragraph example, so small models see the expected output shape.
-_JA_READABLE_FORMAT_RULES = """
-8. 話題や内容の切れ目で改行し、段落の区切りには空行を入れる。1〜2文程度の短い入力には改行を入れない。
+# plus multi-line examples, so small models see the expected output shape.
+# "email" separates paragraphs with blank lines; "chat" breaks lines per sentence.
+_JA_FORMAT_COMMON_RULES = """
 9. 列挙として話された内容は、必要なら「- 」で始まる箇条書きにしてよい。語順や内容は変えない。
-10. 挨拶・署名・見出し・結びの言葉などを足さない。規則5〜7（回答・翻訳・要約をしない、内容を足さない、意味を変えない）はそのまま守る。"""  # noqa: E501
-_JA_READABLE_FORMAT_EXAMPLE = """
+10. 話されていない挨拶・署名・見出し・結びの言葉を足さない（話された挨拶や結びは残す）。規則5〜7（回答・翻訳・要約をしない、内容を足さない、意味を変えない）はそのまま守る。"""  # noqa: E501
+_JA_EMAIL_FORMAT_RULES = (
+    """
+8. 相手が読みやすい文面になるよう改行する。冒頭の挨拶や名乗り（「お疲れ様です。田中です。」など）は1行にまとめ、本題との間に空行を入れる。本題でも話題や内容の切れ目で改行し、段落の区切りには空行を入れる。結びの挨拶（「よろしくお願いします。」など）の前にも空行を入れる。挨拶や名乗りがなく、話題が一つだけの1〜2文の短い入力には改行を入れない。"""  # noqa: E501
+    + _JA_FORMAT_COMMON_RULES
+)
+_JA_CHAT_FORMAT_RULES = (
+    """
+8. チャットで読みやすいよう、1文ごとに改行する。冒頭の挨拶や名乗り（「お疲れ様です。田中です。」など）は1行にまとめる。空行は話題が変わるところだけに入れる。挨拶や名乗りがない1文だけの短い入力には改行を入れない。"""  # noqa: E501
+    + _JA_FORMAT_COMMON_RULES
+)
+_JA_LIST_FORMAT_EXAMPLE = """
 
 入力: <transcript>えーと明日の会議について 議題は次の三つです 予算 人員 日程 それから資料は前日までに共有してください</transcript>
 出力: 明日の会議について、議題は次の三つです。
@@ -87,11 +97,42 @@ _JA_READABLE_FORMAT_EXAMPLE = """
 - 日程
 
 それから、資料は前日までに共有してください。"""  # noqa: E501
-_DEFAULT_READABLE_FORMAT_RULES = """
-7. Insert line breaks at topic changes and separate paragraphs with a blank line. Do not add line breaks to short input of one or two sentences.
+_JA_EMAIL_FORMAT_EXAMPLE = (
+    _JA_LIST_FORMAT_EXAMPLE
+    + """
+
+入力: <transcript>お疲れ様です 田中です 今回の案件に関しまして えー見積もりは問題ないのでそのまま進めてください あとスケジュールは来週改めてご連絡します よろしくお願いします</transcript>
+出力: お疲れ様です。田中です。
+
+今回の案件に関しまして、見積もりは問題ないので、そのまま進めてください。
+あと、スケジュールは来週改めてご連絡します。
+
+よろしくお願いします。"""  # noqa: E501
+)
+_JA_CHAT_FORMAT_EXAMPLE = (
+    _JA_LIST_FORMAT_EXAMPLE
+    + """
+
+入力: <transcript>お疲れ様です 田中です 今回の案件ですけど えー見積もりは問題ないのでそのまま進めてください あとスケジュールは来週改めて連絡します よろしくお願いします</transcript>
+出力: お疲れ様です。田中です。
+今回の案件ですけど、見積もりは問題ないので、そのまま進めてください。
+あと、スケジュールは来週改めて連絡します。
+よろしくお願いします。"""  # noqa: E501
+)
+_DEFAULT_FORMAT_COMMON_RULES = """
 8. Content dictated as a list may be formatted as a bulleted list starting with "- " when helpful. Do not reorder or change its content.
-9. Do not add greetings, signatures, headings, or closing lines. Rules 4-6 still apply: do not answer, translate, summarize, or add content."""  # noqa: E501
-_DEFAULT_READABLE_FORMAT_EXAMPLE = """
+9. Do not add greetings, signatures, headings, or closing lines that were not dictated (keep the ones that were). Rules 4-6 still apply: do not answer, translate, summarize, or add content."""  # noqa: E501
+_DEFAULT_EMAIL_FORMAT_RULES = (
+    """
+7. Format the text so the reader can scan it easily. Put an opening greeting or self-introduction (e.g. "Hi all, this is Alex.") on its own line followed by a blank line. Insert line breaks at topic changes, separate paragraphs with a blank line, and put a blank line before a closing line (e.g. "Thanks."). Do not add line breaks to short input of one or two sentences on a single topic without a greeting."""  # noqa: E501
+    + _DEFAULT_FORMAT_COMMON_RULES
+)
+_DEFAULT_CHAT_FORMAT_RULES = (
+    """
+7. Format the text for a chat message. Put each sentence on its own line. Keep an opening greeting or self-introduction (e.g. "Hi all, this is Alex.") on one line. Use a blank line only where the topic changes. Do not add line breaks to a single short sentence without a greeting."""  # noqa: E501
+    + _DEFAULT_FORMAT_COMMON_RULES
+)
+_DEFAULT_EMAIL_FORMAT_EXAMPLE = """
 
 Input: <transcript>um about tomorrow's meeting the agenda has three items budget staffing and schedule also please share the slides by the day before</transcript>
 Output: About tomorrow's meeting, the agenda has three items:
@@ -100,7 +141,31 @@ Output: About tomorrow's meeting, the agenda has three items:
 - schedule
 
 Also, please share the slides by the day before."""  # noqa: E501
+_DEFAULT_CHAT_FORMAT_EXAMPLE = (
+    _DEFAULT_EMAIL_FORMAT_EXAMPLE
+    + """
 
+Input: <transcript>hi all this is alex um the estimate looks fine so go ahead as planned also I'll follow up on the schedule next week thanks</transcript>
+Output: Hi all, this is Alex.
+The estimate looks fine, so go ahead as planned.
+Also, I'll follow up on the schedule next week.
+Thanks."""  # noqa: E501
+)
+_READABLE_FORMATS = {
+    # style: (Japanese rules, Japanese example, default rules, default example)
+    "email": (
+        _JA_EMAIL_FORMAT_RULES,
+        _JA_EMAIL_FORMAT_EXAMPLE,
+        _DEFAULT_EMAIL_FORMAT_RULES,
+        _DEFAULT_EMAIL_FORMAT_EXAMPLE,
+    ),
+    "chat": (
+        _JA_CHAT_FORMAT_RULES,
+        _JA_CHAT_FORMAT_EXAMPLE,
+        _DEFAULT_CHAT_FORMAT_RULES,
+        _DEFAULT_CHAT_FORMAT_EXAMPLE,
+    ),
+}
 
 
 class LLMClientError(RuntimeError):
@@ -119,7 +184,8 @@ class LLMCorrectionSettings:
     language: str
     glossary: list[str] = field(default_factory=list)
     think: str | None = None
-    readable_format: bool = False
+    # "off", "email", or "chat".
+    readable_format: str = "off"
 
 
 class LLMClient(Protocol):
@@ -142,25 +208,23 @@ def _is_japanese(language: str) -> bool:
 def _build_system_instruction(
     language: str,
     glossary: list[str] | None = None,
-    readable_format: bool = False,
+    readable_format: str = "off",
 ) -> str:
     normalized = language.strip() or "en"
     terms = [term.strip() for term in glossary or [] if term.strip()]
+    format_prompts = _READABLE_FORMATS.get(readable_format)
     if _is_japanese(normalized):
         instruction = _JA_SYSTEM_INSTRUCTION
-        if readable_format:
+        if format_prompts:
             instruction = _with_readable_format(
-                instruction, "\n\n例:\n", _JA_READABLE_FORMAT_RULES, _JA_READABLE_FORMAT_EXAMPLE
+                instruction, "\n\n例:\n", format_prompts[0], format_prompts[1]
             )
         glossary_template = _JA_GLOSSARY_TEMPLATE
     else:
         instruction = _DEFAULT_SYSTEM_INSTRUCTION
-        if readable_format:
+        if format_prompts:
             instruction = _with_readable_format(
-                instruction,
-                "\n\nExamples:\n",
-                _DEFAULT_READABLE_FORMAT_RULES,
-                _DEFAULT_READABLE_FORMAT_EXAMPLE,
+                instruction, "\n\nExamples:\n", format_prompts[2], format_prompts[3]
             )
         instruction = (
             f"{instruction}\n\n"
@@ -463,10 +527,10 @@ class LLMPostProcessor(TextPostProcessor):
         at_sentence_end = (
             limited.rstrip()[-1:] in _SENTENCE_END_CHARS or remainder[:1] in ("\n", "\r")
         )
-        if self._settings.readable_format and at_sentence_end:
-            # Start the unformatted remainder as its own paragraph, but only
-            # when the cut is at a sentence end, never mid-sentence or mid-word.
-            separator = "\n\n"
+        if self._settings.readable_format != "off" and at_sentence_end:
+            # Start the unformatted remainder on its own line (chat) or paragraph
+            # (email), but only when the cut is at a sentence end, never mid-word.
+            separator = "\n" if self._settings.readable_format == "chat" else "\n\n"
         else:
             separator = " " if remainder[:1].isspace() else ""
         return normalize_transcript_text(f"{corrected_normalized}{separator}{remainder.lstrip()}")

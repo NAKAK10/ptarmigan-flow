@@ -2,9 +2,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ptarmigan_flow.config import (
     AppConfig,
+    LLMCorrectionConfig,
     VLLMStartupPreset,
     load_config,
     write_config,
@@ -752,20 +754,47 @@ def test_readable_format_defaults_off_for_existing_config(tmp_path: Path) -> Non
     cfg_path = tmp_path / "config.toml"
     cfg_path.write_text('[text.llm_correction]\nmode = "always"\n', encoding="utf-8")
 
-    assert load_config(cfg_path).text.llm_correction.readable_format is False
+    assert load_config(cfg_path).text.llm_correction.readable_format == "off"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", "email"),
+        ("false", "off"),
+        ('"true"', "email"),
+        ('"False"', "off"),
+        ('" Chat "', "chat"),
+        ('"email"', "email"),
+    ],
+)
+def test_readable_format_accepts_legacy_bool_and_style(
+    tmp_path: Path, raw: str, expected: str
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(f"[text.llm_correction]\nreadable_format = {raw}\n", encoding="utf-8")
+
+    assert load_config(cfg_path).text.llm_correction.readable_format == expected
+
+
+def test_readable_format_rejects_unknown_style() -> None:
+    with pytest.raises(ValidationError):
+        LLMCorrectionConfig(readable_format="fancy")
 
 
 @pytest.mark.parametrize("fallback_writer", [False, True])
+@pytest.mark.parametrize(("value", "expected"), [("chat", "chat"), (True, "email")])
 def test_write_config_round_trips_readable_format(
-    tmp_path: Path, monkeypatch, fallback_writer: bool
+    tmp_path: Path, monkeypatch, fallback_writer: bool, value: object, expected: str
 ) -> None:
     cfg_path = tmp_path / "config.toml"
     config = load_config(cfg_path)
-    config.text.llm_correction.readable_format = True
+    # Plain assignment skips validation, so a legacy bool can reach the writer.
+    config.text.llm_correction.readable_format = value
     if fallback_writer:
         monkeypatch.setitem(sys.modules, "tomli_w", None)
 
     write_config(cfg_path, config)
 
-    assert "readable_format = true" in cfg_path.read_text(encoding="utf-8")
-    assert load_config(cfg_path).text.llm_correction.readable_format is True
+    assert f'readable_format = "{expected}"' in cfg_path.read_text(encoding="utf-8")
+    assert load_config(cfg_path).text.llm_correction.readable_format == expected
