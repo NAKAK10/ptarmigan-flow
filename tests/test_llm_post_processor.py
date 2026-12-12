@@ -485,10 +485,13 @@ def test_readable_format_on_adds_formatting_rules_in_both_languages(monkeypatch)
     assert ja_prompt.index("段落の区切りには空行を入れる") < ja_prompt.index("\n例:")
     assert ja_prompt.index("挨拶・署名") < ja_prompt.index("\n例:")
     assert "短い入力には改行を入れない" in ja_prompt
+    assert "本題との間に空行を入れる" in ja_prompt
+    assert "出力: お疲れ様です。田中です。\n\n今回の案件に関しまして" in ja_prompt
     assert "出力: 明日の会議について、議題は次の三つです。\n- 予算\n" in ja_prompt
     assert ja_prompt.endswith("issue")
     assert en_prompt.index("separate paragraphs with a blank line") < en_prompt.index("Examples:")
     assert "Do not add greetings, signatures" in en_prompt
+    assert "self-introduction" in en_prompt
     assert "\n- budget\n- staffing\n" in en_prompt
     assert en_prompt.endswith("Do not switch to another language.")
     for base in (llm_module._JA_SYSTEM_INSTRUCTION, llm_module._DEFAULT_SYSTEM_INSTRUCTION):

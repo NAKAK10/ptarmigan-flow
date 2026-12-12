@@ -75,9 +75,9 @@ _DEFAULT_GLOSSARY_TEMPLATE = (
 # Readable-format rules continue the numbered rules and come before the examples,
 # plus one multi-paragraph example, so small models see the expected output shape.
 _JA_READABLE_FORMAT_RULES = """
-8. 話題や内容の切れ目で改行し、段落の区切りには空行を入れる。1〜2文程度の短い入力には改行を入れない。
+8. 相手が読みやすい文面になるよう改行する。冒頭の挨拶や名乗り（「お疲れ様です。田中です。」など）は1行にまとめ、本題との間に空行を入れる。本題でも話題や内容の切れ目で改行し、段落の区切りには空行を入れる。結びの挨拶（「よろしくお願いします。」など）の前にも空行を入れる。挨拶や名乗りがなく、話題が一つだけの1〜2文の短い入力には改行を入れない。
 9. 列挙として話された内容は、必要なら「- 」で始まる箇条書きにしてよい。語順や内容は変えない。
-10. 挨拶・署名・見出し・結びの言葉などを足さない。規則5〜7（回答・翻訳・要約をしない、内容を足さない、意味を変えない）はそのまま守る。"""  # noqa: E501
+10. 話されていない挨拶・署名・見出し・結びの言葉を足さない（話された挨拶や結びは残す）。規則5〜7（回答・翻訳・要約をしない、内容を足さない、意味を変えない）はそのまま守る。"""  # noqa: E501
 _JA_READABLE_FORMAT_EXAMPLE = """
 
 入力: <transcript>えーと明日の会議について 議題は次の三つです 予算 人員 日程 それから資料は前日までに共有してください</transcript>
@@ -86,11 +86,19 @@ _JA_READABLE_FORMAT_EXAMPLE = """
 - 人員
 - 日程
 
-それから、資料は前日までに共有してください。"""  # noqa: E501
+それから、資料は前日までに共有してください。
+
+入力: <transcript>お疲れ様です 田中です 今回の案件に関しまして えー見積もりは問題ないのでそのまま進めてください あとスケジュールは来週改めてご連絡します よろしくお願いします</transcript>
+出力: お疲れ様です。田中です。
+
+今回の案件に関しまして、見積もりは問題ないので、そのまま進めてください。
+あと、スケジュールは来週改めてご連絡します。
+
+よろしくお願いします。"""  # noqa: E501
 _DEFAULT_READABLE_FORMAT_RULES = """
-7. Insert line breaks at topic changes and separate paragraphs with a blank line. Do not add line breaks to short input of one or two sentences.
+7. Format the text so the reader can scan it easily. Put an opening greeting or self-introduction (e.g. "Hi all, this is Alex.") on its own line followed by a blank line. Insert line breaks at topic changes, separate paragraphs with a blank line, and put a blank line before a closing line (e.g. "Thanks."). Do not add line breaks to short input of one or two sentences on a single topic without a greeting.
 8. Content dictated as a list may be formatted as a bulleted list starting with "- " when helpful. Do not reorder or change its content.
-9. Do not add greetings, signatures, headings, or closing lines. Rules 4-6 still apply: do not answer, translate, summarize, or add content."""  # noqa: E501
+9. Do not add greetings, signatures, headings, or closing lines that were not dictated (keep the ones that were). Rules 4-6 still apply: do not answer, translate, summarize, or add content."""  # noqa: E501
 _DEFAULT_READABLE_FORMAT_EXAMPLE = """
 
 Input: <transcript>um about tomorrow's meeting the agenda has three items budget staffing and schedule also please share the slides by the day before</transcript>
