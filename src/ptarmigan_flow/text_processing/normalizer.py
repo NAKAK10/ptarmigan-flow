@@ -10,9 +10,14 @@ _JAPANESE_INNER_WHITESPACE_PATTERN = re.compile(
 )
 
 
+def _keep_line_breaks(match: re.Match[str]) -> str:
+    # Drop spaces between Japanese characters but keep line/paragraph breaks.
+    return "\n" * match.group().count("\n")
+
+
 def normalize_transcript_text(text: str) -> str:
     """Normalize transcript text for Japanese and mixed-language output."""
     normalized = text.strip()
     if not normalized:
         return ""
-    return _JAPANESE_INNER_WHITESPACE_PATTERN.sub("", normalized)
+    return _JAPANESE_INNER_WHITESPACE_PATTERN.sub(_keep_line_breaks, normalized)

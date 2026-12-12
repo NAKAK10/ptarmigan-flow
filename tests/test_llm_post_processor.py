@@ -23,6 +23,7 @@ def _settings(
     max_input_chars: int = 500,
     glossary: list[str] | None = None,
     think: str | None = None,
+    readable_format: bool = False,
 ) -> LLMCorrectionSettings:
     return LLMCorrectionSettings(
         provider=provider,
@@ -35,6 +36,7 @@ def _settings(
         language=language,
         glossary=glossary or [],
         think=think,
+        readable_format=readable_format,
     )
 
 
@@ -461,3 +463,140 @@ def test_selecting_agent_provider_without_mode_keeps_correction_off(tmp_path, mo
     )
     assert processor is base
     assert processor.apply("raw") == "raw"
+
+
+def test_readable_format_off_keeps_existing_system_prompts() -> None:
+    assert llm_module._build_system_instruction("ja") == llm_module._JA_SYSTEM_INSTRUCTION
+    assert llm_module._build_system_instruction("en") == (
+        f"{llm_module._DEFAULT_SYSTEM_INSTRUCTION}\n\n"
+        "Output language must be 'en'. Do not switch to another language."
+    )
+
+
+def test_readable_format_on_adds_formatting_rules_in_both_languages(monkeypatch) -> None:
+    captured = _capture_requests(monkeypatch, {"message": {"content": "ok"}})
+
+    OllamaClient(_settings("ollama", readable_format=True, glossary=["issue"])).correct("a")
+    OllamaClient(_settings("ollama", language="en", readable_format=True)).correct("b")
+
+    ja_prompt = captured[0]["payload"]["messages"][0]["content"]
+    en_prompt = captured[1]["payload"]["messages"][0]["content"]
+    # Rules come before the examples, followed by a multi-paragraph example.
+    assert ja_prompt.index("段落の区切りには空行を入れる") < ja_prompt.index("\n例:")
+    assert ja_prompt.index("挨拶・署名") < ja_prompt.index("\n例:")
+    assert "短い入力には改行を入れない" in ja_prompt
+    assert "出力: 明日の会議について、議題は次の三つです。\n- 予算\n" in ja_prompt
+    assert ja_prompt.endswith("issue")
+    assert en_prompt.index("separate paragraphs with a blank line") < en_prompt.index("Examples:")
+    assert "Do not add greetings, signatures" in en_prompt
+    assert "\n- budget\n- staffing\n" in en_prompt
+    assert en_prompt.endswith("Do not switch to another language.")
+    for base in (llm_module._JA_SYSTEM_INSTRUCTION, llm_module._DEFAULT_SYSTEM_INSTRUCTION):
+        for line in base.splitlines():
+            assert line in (ja_prompt if base is llm_module._JA_SYSTEM_INSTRUCTION else en_prompt)
+
+
+def test_build_llm_settings_from_config_passes_readable_format() -> None:
+    from ptarmigan_flow.application.use_cases.llm_runtime import build_llm_settings_from_config
+    from ptarmigan_flow.config import AppConfig
+
+    config = AppConfig()
+    default = build_llm_settings_from_config(config, config.text.llm_correction)
+    assert default is not None
+    assert default.readable_format is False
+    config.text.llm_correction.readable_format = True
+    settings = build_llm_settings_from_config(config, config.text.llm_correction)
+    assert settings is not None
+    assert settings.readable_format is True
+
+
+def test_agent_cli_receives_formatting_rules_when_readable_format_is_on(
+    tmp_path, monkeypatch
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'language = "ja"\n[text.llm_correction]\nmode = "always"\nprovider = "codex"\n'
+        "readable_format = true\n",
+        encoding="utf-8",
+    )
+    call_args = []
+
+    def fake_correct(**kwargs):
+        call_args.append(kwargs)
+        return "<transcript>一つ目の話題です。\n\n二つ目の話題です。</transcript>"
+
+    monkeypatch.setattr(local_agents, "correct", fake_correct)
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=NoopTextPostProcessor(),
+        is_interactive_session=lambda: False,
+        prompt_llm_for_this_run=lambda: pytest.fail("mode=always must not prompt"),
+    )
+
+    assert processor.apply("一つ目の話題です 二つ目の話題です") == (
+        "一つ目の話題です。\n\n二つ目の話題です。"
+    )
+    assert "段落の区切りには空行を入れる" in call_args[0]["system_prompt"]
+
+
+def test_readable_format_with_mode_never_does_not_run_correction(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[text.llm_correction]\nmode = "never"\nprovider = "codex"\nreadable_format = true\n',
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("XPC_SERVICE_NAME", raising=False)
+    monkeypatch.setattr(local_agents, "correct", lambda **_kwargs: pytest.fail("must not run"))
+    base = NoopTextPostProcessor()
+
+    processor = build_runtime_post_processor(
+        load_config(path),
+        base_processor=base,
+        is_interactive_session=lambda: True,
+        prompt_llm_for_this_run=lambda: pytest.fail("mode=never must not prompt"),
+    )
+
+    assert processor is base
+
+
+def test_llm_post_processor_keeps_line_breaks_between_japanese_text(monkeypatch) -> None:
+    client = _RecordingClient(lambda _text: "会議について\n\n資料を送ります\n- 議事録")
+    monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
+
+    processor = LLMPostProcessor(_settings("ollama", readable_format=True))
+
+    assert processor.apply("会議について 資料を送ります 議事録") == (
+        "会議について\n\n資料を送ります\n- 議事録"
+    )
+
+
+def test_llm_post_processor_keeps_line_breaks_when_appending_remainder(monkeypatch) -> None:
+    client = _RecordingClient(lambda _text: "最初の段落\n\n次の段落")
+    monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
+
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=60, readable_format=True))
+    result = processor.apply("あ" * 40 + "。" + "い" * 40)
+
+    assert result == "最初の段落\n\n次の段落\n\n" + "い" * 40
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "please share the quarterly budget report with the team today",
+            "please share the quarterly budget report with the team today",
+        ),
+        ("あ" * 50, "あ" * 50),
+        ("あ" * 30 + "\n" + "い" * 20, "あ" * 30 + "\n\n" + "い" * 20),
+    ],
+)
+def test_llm_post_processor_does_not_break_paragraph_mid_sentence(
+    monkeypatch, text: str, expected: str
+) -> None:
+    client = _RecordingClient(lambda value: value)
+    monkeypatch.setattr(llm_module, "_build_client", lambda _settings: client)
+
+    processor = LLMPostProcessor(_settings("ollama", max_input_chars=40, readable_format=True))
+
+    assert processor.apply(text) == expected

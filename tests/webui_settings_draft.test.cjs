@@ -160,7 +160,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
     querySelectorAll(selector) {
       if (selector === 'select[id], input[id]') {
-        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds'].includes(node.id));
+        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds', 'llm_readable_format'].includes(node.id));
       }
       if (selector === '[data-route]') {
         return [...nodes.values()].filter(node => node.dataset.route);
@@ -317,6 +317,7 @@ test('normalized save acknowledges sent LLM drafts and allows external updates',
   assert.equal(f.run('Object.keys(settingsDraft).length'), 0);
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'always', provider: 'openai', model: 'demo-model', base_url: 'http://localhost:12345',
+    readable_format: false,
   });
   const snapshot = structuredClone(f.initial);
   Object.assign(snapshot.settings.llm_correction, {
@@ -325,6 +326,7 @@ test('normalized save acknowledges sent LLM drafts and allows external updates',
   f.push('daemonState', snapshot);
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'ask', provider: 'external-provider', model: 'external-model', base_url: 'http://external',
+    readable_format: false,
   });
 });
 
@@ -340,6 +342,7 @@ test('agent providers expose CLI controls and preserve HTTP settings across swit
   f.edit('llm_cli_timeout_seconds', '45');
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'never', provider: ' Codex ', cli_model: 'custom-model', cli_timeout_seconds: '45',
+    readable_format: false,
   });
   f.push('daemonState', structuredClone(f.initial));
   assert.equal(f.nodes.get('llm-cli-fields').hidden, false);
@@ -352,6 +355,35 @@ test('agent providers expose CLI controls and preserve HTTP settings across swit
   assert.equal(f.run('settingsHaveChanges()'), false);
   f.edit('llm_provider', 'opencode');
   assert.equal(f.payload().llm_correction.cli_timeout_seconds, '45');
+});
+
+test('readable formatting is a saved boolean that is disabled while LLM correction is never', async () => {
+  const f = fixture({ mode: 'never' });
+  const input = f.nodes.get('llm_readable_format');
+  assert.equal(input.value, 'false');
+  assert.equal(input.disabled, true);
+  assert.match(f.html(), /id="llm_readable_format-disabled" class="form-help" hidden>settings_llm_readable_format_disabled/);
+  assert.match(f.html(), /settings_llm_readable_format_help/);
+  f.edit('llm_mode', 'ask', 'change');
+  assert.equal(f.nodes.get('llm_readable_format').disabled, false);
+  f.edit('llm_readable_format', 'true', 'change');
+  assert.equal(f.run('settingsHaveChanges()'), true);
+  assert.equal(f.payload().llm_correction.readable_format, true);
+  f.run(`bridge = async (action, payload) => {
+    if (action === 'saveSettings') {
+      state = { ...state, settings: payload };
+      return { saved: true, settings: payload };
+    }
+    return state;
+  };`);
+  await f.run('saveSettings()');
+  assert.equal(f.run('Object.keys(settingsDraft).length'), 0);
+  assert.equal(f.run('state.settings.llm_correction.readable_format'), true);
+  assert.equal(f.nodes.get('llm_readable_format').value, 'true');
+  assert.equal(f.run('settingsHaveChanges()'), false);
+  f.edit('llm_mode', 'never', 'change');
+  assert.equal(f.nodes.get('llm_readable_format').disabled, true);
+  assert.equal(f.payload().llm_correction.readable_format, true);
 });
 
 test('OpenCode requires a provider/model before sending agent settings to the bridge', async () => {
@@ -372,7 +404,7 @@ test('OpenCode requires a provider/model before sending agent settings to the br
   await f.run('saveSettings()');
   assert.deepEqual(JSON.parse(f.run('JSON.stringify(submittedLLM)')), {
     mode: 'always', provider: ' OpenCode ', cli_model: ' provider/vendor/model ',
-    cli_timeout_seconds: '30',
+    cli_timeout_seconds: '30', readable_format: false,
   });
 
   f.edit('llm_provider', 'claude-code');
@@ -407,6 +439,7 @@ test('saving CLI settings retains unsaved HTTP edits for a later provider switch
   f.edit('llm_provider', 'ollama');
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'always', provider: 'ollama', model: 'http-draft', base_url: 'http://draft',
+    readable_format: false,
   });
 });
 
@@ -580,7 +613,10 @@ for (const alreadyDownloaded of [false, true]) {
     f.push('daemonState', snapshot);
     assert.deepEqual(f.payload(), {
       model: 'moonshine:base', language: 'ja', hotkey: 'left_shift', output_mode: 'clipboard_paste',
-      llm_correction: { mode: 'ask', provider: 'draft-provider', model: 'external-model', base_url: '' },
+      llm_correction: {
+        mode: 'ask', provider: 'draft-provider', model: 'external-model', base_url: '',
+        readable_format: false,
+      },
     });
     assert.equal(f.run('state.settings.model'), 'moonshine:tiny');
     assert.equal(f.nodes.get('language'), input);

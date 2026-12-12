@@ -124,7 +124,11 @@ class OutputInjector:
             LOGGER.debug("Skipping empty transcription output")
             return False
 
-        if self.mode == "clipboard_paste":
+        # Typed line breaks press Return, which sends the message in chat apps.
+        # Paste multi-line text so the breaks stay inside the input field.
+        if self.mode == "clipboard_paste" or (
+            self.mode == "direct_typing" and ("\n" in text or "\r" in text)
+        ):
             pyperclip.copy(text)
             self._send_shortcut()
             LOGGER.info("Transcription pasted into active app")

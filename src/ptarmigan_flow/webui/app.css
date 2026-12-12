@@ -473,6 +473,11 @@ select {
   background-size: 10px 6px;
 }
 
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--text-dim);

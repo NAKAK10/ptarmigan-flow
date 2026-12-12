@@ -227,6 +227,17 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_opencode_model_error": "Enter an OpenCode model in provider/model format.",
         "settings_llm_cli_timeout_label": "CLI timeout (seconds)",
         "settings_llm_cli_timeout_help": "0.5–120 seconds. The default is 30 seconds.",
+        "settings_llm_readable_format_label": "Readable formatting",
+        "settings_llm_readable_format_on": "On",
+        "settings_llm_readable_format_off": "Off",
+        "settings_llm_readable_format_help": (
+            "Adds line breaks and paragraphs. Multi-line results are pasted through the "
+            "clipboard in any output mode, replacing what you copied. Text beyond "
+            "max_input_chars (default 500 characters) is not formatted."
+        ),
+        "settings_llm_readable_format_disabled": (
+            "Unavailable because LLM correction mode is Never."
+        ),
         "settings_llm_glossary_label": "Frequently used terms",
         "settings_llm_glossary_help": (
             "Enter one term per line, using your preferred spelling. "
@@ -530,6 +541,17 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         ),
         "settings_llm_cli_timeout_label": "CLI タイムアウト（秒）",
         "settings_llm_cli_timeout_help": "0.5〜120 秒。既定値は 30 秒です。",
+        "settings_llm_readable_format_label": "読みやすく整形（改行・段落）",
+        "settings_llm_readable_format_on": "オン",
+        "settings_llm_readable_format_off": "オフ",
+        "settings_llm_readable_format_help": (
+            "改行・段落を入れて整えます。改行を含む結果は、出力モードに関係なく"
+            "クリップボード経由で貼り付けます（コピー中の内容は置き換わります）。"
+            "max_input_chars（既定 500 文字）を超えた部分は整形されません。"
+        ),
+        "settings_llm_readable_format_disabled": (
+            "LLM補正のモードが「使わない」のため使えません。"
+        ),
         "settings_llm_glossary_label": "よく使う言葉",
         "settings_llm_glossary_help": (
             "使いたい表記で1行に1つ入力してください。LLM補正を使うときに表記の参考にします。"
@@ -779,6 +801,14 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_llm_opencode_model_error": "请使用 provider/model 格式输入 OpenCode 模型。",
         "settings_llm_cli_timeout_label": "CLI 超时（秒）",
         "settings_llm_cli_timeout_help": "0.5–120 秒，默认为 30 秒。",
+        "settings_llm_readable_format_label": "易读排版（换行・分段）",
+        "settings_llm_readable_format_on": "开启",
+        "settings_llm_readable_format_off": "关闭",
+        "settings_llm_readable_format_help": (
+            "添加换行和分段。包含换行的结果无论输出模式如何都会通过剪贴板粘贴（会替换剪贴板中的内容）。"
+            "超出 max_input_chars（默认 500 字）的部分不会排版。"
+        ),
+        "settings_llm_readable_format_disabled": "LLM 修正模式为“不使用”，因此无法使用。",
         "settings_llm_glossary_label": "常用词语",
         "settings_llm_glossary_help": (
             "每行输入一个词语，使用您希望的写法。启用LLM修正时会参考这些写法。"
