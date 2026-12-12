@@ -317,7 +317,7 @@ test('normalized save acknowledges sent LLM drafts and allows external updates',
   assert.equal(f.run('Object.keys(settingsDraft).length'), 0);
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'always', provider: 'openai', model: 'demo-model', base_url: 'http://localhost:12345',
-    readable_format: false,
+    readable_format: 'off',
   });
   const snapshot = structuredClone(f.initial);
   Object.assign(snapshot.settings.llm_correction, {
@@ -326,7 +326,7 @@ test('normalized save acknowledges sent LLM drafts and allows external updates',
   f.push('daemonState', snapshot);
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'ask', provider: 'external-provider', model: 'external-model', base_url: 'http://external',
-    readable_format: false,
+    readable_format: 'off',
   });
 });
 
@@ -342,7 +342,7 @@ test('agent providers expose CLI controls and preserve HTTP settings across swit
   f.edit('llm_cli_timeout_seconds', '45');
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'never', provider: ' Codex ', cli_model: 'custom-model', cli_timeout_seconds: '45',
-    readable_format: false,
+    readable_format: 'off',
   });
   f.push('daemonState', structuredClone(f.initial));
   assert.equal(f.nodes.get('llm-cli-fields').hidden, false);
@@ -357,18 +357,19 @@ test('agent providers expose CLI controls and preserve HTTP settings across swit
   assert.equal(f.payload().llm_correction.cli_timeout_seconds, '45');
 });
 
-test('readable formatting is a saved boolean that is disabled while LLM correction is never', async () => {
+test('readable formatting saves a style that is disabled while LLM correction is never', async () => {
   const f = fixture({ mode: 'never' });
   const input = f.nodes.get('llm_readable_format');
-  assert.equal(input.value, 'false');
+  assert.equal(input.value, 'off');
   assert.equal(input.disabled, true);
+  assert.match(f.html(), /<option value="off" selected>settings_llm_readable_format_off<\/option><option value="email" >settings_llm_readable_format_email<\/option><option value="chat" >settings_llm_readable_format_chat<\/option>/);
   assert.match(f.html(), /id="llm_readable_format-disabled" class="form-help" hidden>settings_llm_readable_format_disabled/);
   assert.match(f.html(), /settings_llm_readable_format_help/);
   f.edit('llm_mode', 'ask', 'change');
   assert.equal(f.nodes.get('llm_readable_format').disabled, false);
-  f.edit('llm_readable_format', 'true', 'change');
+  f.edit('llm_readable_format', 'chat', 'change');
   assert.equal(f.run('settingsHaveChanges()'), true);
-  assert.equal(f.payload().llm_correction.readable_format, true);
+  assert.equal(f.payload().llm_correction.readable_format, 'chat');
   f.run(`bridge = async (action, payload) => {
     if (action === 'saveSettings') {
       state = { ...state, settings: payload };
@@ -378,12 +379,28 @@ test('readable formatting is a saved boolean that is disabled while LLM correcti
   };`);
   await f.run('saveSettings()');
   assert.equal(f.run('Object.keys(settingsDraft).length'), 0);
-  assert.equal(f.run('state.settings.llm_correction.readable_format'), true);
-  assert.equal(f.nodes.get('llm_readable_format').value, 'true');
+  assert.equal(f.run('state.settings.llm_correction.readable_format'), 'chat');
+  assert.equal(f.nodes.get('llm_readable_format').value, 'chat');
   assert.equal(f.run('settingsHaveChanges()'), false);
   f.edit('llm_mode', 'never', 'change');
   assert.equal(f.nodes.get('llm_readable_format').disabled, true);
-  assert.equal(f.payload().llm_correction.readable_format, true);
+  assert.equal(f.payload().llm_correction.readable_format, 'chat');
+});
+
+test('legacy boolean readable formatting maps true to email and false to off', () => {
+  assert.equal(fixture().run('readableFormatValue({ readable_format: true })'), 'email');
+  assert.equal(fixture().run('readableFormatValue({ readable_format: "true" })'), 'email');
+  assert.equal(fixture().run('readableFormatValue({ readable_format: false })'), 'off');
+  assert.equal(fixture().run('readableFormatValue({ readable_format: "false" })'), 'off');
+  assert.equal(fixture().run('readableFormatValue({})'), 'off');
+  assert.equal(fixture().run('readableFormatValue({ readable_format: "bogus" })'), 'off');
+  const f = fixture();
+  const snapshot = structuredClone(f.initial);
+  snapshot.settings.llm_correction.readable_format = true;
+  f.push('daemonState', snapshot);
+  assert.equal(f.nodes.get('llm_readable_format').value, 'email');
+  assert.equal(f.run('settingsHaveChanges()'), false);
+  assert.equal(f.payload().llm_correction.readable_format, 'email');
 });
 
 test('OpenCode requires a provider/model before sending agent settings to the bridge', async () => {
@@ -404,7 +421,7 @@ test('OpenCode requires a provider/model before sending agent settings to the br
   await f.run('saveSettings()');
   assert.deepEqual(JSON.parse(f.run('JSON.stringify(submittedLLM)')), {
     mode: 'always', provider: ' OpenCode ', cli_model: ' provider/vendor/model ',
-    cli_timeout_seconds: '30', readable_format: false,
+    cli_timeout_seconds: '30', readable_format: 'off',
   });
 
   f.edit('llm_provider', 'claude-code');
@@ -439,7 +456,7 @@ test('saving CLI settings retains unsaved HTTP edits for a later provider switch
   f.edit('llm_provider', 'ollama');
   assert.deepEqual(f.payload().llm_correction, {
     mode: 'always', provider: 'ollama', model: 'http-draft', base_url: 'http://draft',
-    readable_format: false,
+    readable_format: 'off',
   });
 });
 
@@ -615,7 +632,7 @@ for (const alreadyDownloaded of [false, true]) {
       model: 'moonshine:base', language: 'ja', hotkey: 'left_shift', output_mode: 'clipboard_paste',
       llm_correction: {
         mode: 'ask', provider: 'draft-provider', model: 'external-model', base_url: '',
-        readable_format: false,
+        readable_format: 'off',
       },
     });
     assert.equal(f.run('state.settings.model'), 'moonshine:tiny');

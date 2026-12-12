@@ -149,8 +149,10 @@ OpenCode に保存済みのプロバイダー API キーと `provider/model` 形
 CLI は文字起こしや用語集の内容をクラウドサービスに送信する場合があります。
 [CLI の設定手順](README.llm.md#agent-cli-correction)を参照してください。
 
-**読みやすく整形（改行・段落）**（`[text.llm_correction] readable_format = true`）をオンにすると、
-LLM が改行・段落を入れて整えます。LLM 補正が実際に走るときだけ効きます。改行を含む結果は、
+**読みやすく整形（改行・段落）**（`[text.llm_correction] readable_format = "off" | "email" | "chat"`）を設定すると、
+LLM が改行を入れて整えます。`"email"`（メール向け）は冒頭の挨拶を独立した行にし段落を空行で区切り、
+`"chat"`（チャット向け）は1文ごとに改行して話題が変わるところだけ空行を入れます。
+従来の `true`/`false` も使えます（`true` は `"email"` 扱い）。LLM 補正が実際に走るときだけ効きます。改行を含む結果は、
 チャットで途中送信されないよう `direct_typing` でもクリップボード経由で（内容を置き換えて）貼り付けます。
 `max_input_chars`（既定 500 文字）を超えた部分は整形されません。
 

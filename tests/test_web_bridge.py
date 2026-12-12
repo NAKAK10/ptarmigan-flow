@@ -154,7 +154,7 @@ def test_get_state_returns_web_ui_snapshot_with_localized_strings_and_download_s
         "base_url": "http://localhost:11434",
         "cli_model": "",
         "cli_timeout_seconds": 30.0,
-        "readable_format": False,
+        "readable_format": "off",
         "glossary": [],
     }
     assert state["models"] == [
@@ -449,7 +449,7 @@ def test_agent_cli_settings_save_and_reload_preserves_http_fields(tmp_path: Path
         "cli_timeout_seconds": 47.5,
         "model": before.model,
         "base_url": before.base_url,
-        "readable_format": False,
+        "readable_format": "off",
         "glossary": before.glossary,
     }
 
@@ -537,19 +537,28 @@ def test_save_settings_round_trips_readable_format(tmp_path: Path) -> None:
         ),
     )
     payload = dispatcher.handle_action("getState", {})["settings"]
-    assert payload["llm_correction"]["readable_format"] is False
+    assert payload["llm_correction"]["readable_format"] == "off"
 
-    payload["llm_correction"]["readable_format"] = "yes"
-    assert dispatcher.handle_action("saveSettings", payload) == {
-        "saved": False,
-        "errors": ["llm_correction.readable_format"],
-    }
-    payload["llm_correction"]["readable_format"] = True
+    for invalid in ("fancy", "yes", 1, None):
+        payload["llm_correction"]["readable_format"] = invalid
+        assert dispatcher.handle_action("saveSettings", payload) == {
+            "saved": False,
+            "errors": ["llm_correction.readable_format"],
+        }
+
+    payload["llm_correction"]["readable_format"] = "chat"
     result = dispatcher.handle_action("saveSettings", payload)
-
     assert result["saved"] is True
-    assert result["settings"]["llm_correction"]["readable_format"] is True
-    assert load_config(config_path).text.llm_correction.readable_format is True
+    assert result["settings"]["llm_correction"]["readable_format"] == "chat"
+    assert load_config(config_path).text.llm_correction.readable_format == "chat"
+
+    # Legacy bool payloads map true -> "email" and false -> "off".
+    for legacy, expected in ((True, "email"), (False, "off")):
+        payload["llm_correction"]["readable_format"] = legacy
+        result = dispatcher.handle_action("saveSettings", payload)
+        assert result["saved"] is True
+        assert result["settings"]["llm_correction"]["readable_format"] == expected
+        assert load_config(config_path).text.llm_correction.readable_format == expected
 
 
 def test_save_settings_preserves_llm_glossary_and_think(tmp_path: Path) -> None:
