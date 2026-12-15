@@ -12,6 +12,7 @@ import numpy as np
 
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.model_cache import resolve_local_model_source
 from ptarmigan_flow.stt.realtime_capability import supports_realtime_input_model
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
@@ -41,6 +42,7 @@ class VoxtralTransformersSTTBackend(SpeechToTextBackend):
         self._model: Any | None = None
         self._target_sample_rate = 16000
         self._last_activity_at_monotonic: float | None = None
+        self._model_source = resolve_local_model_source(settings.model_id)
 
     @staticmethod
     def _ensure_dependencies() -> tuple[Any, Any]:
@@ -54,9 +56,7 @@ class VoxtralTransformersSTTBackend(SpeechToTextBackend):
         try:
             import mistral_common  # noqa: F401
         except Exception as exc:  # pragma: no cover - optional runtime dependency
-            raise RuntimeError(
-                "mistral-common[audio] is required for voxtral backend"
-            ) from exc
+            raise RuntimeError("mistral-common[audio] is required for voxtral backend") from exc
 
         return AutoProcessor, VoxtralRealtimeForConditionalGeneration
 
@@ -65,7 +65,7 @@ class VoxtralTransformersSTTBackend(SpeechToTextBackend):
             return "voxtral-transformers"
 
         AutoProcessor, VoxtralRealtimeForConditionalGeneration = self._ensure_dependencies()
-        self._processor = AutoProcessor.from_pretrained(self._settings.model_id)
+        self._processor = AutoProcessor.from_pretrained(self._model_source)
         self._model = self._load_model(VoxtralRealtimeForConditionalGeneration)
         feature_extractor = getattr(self._processor, "feature_extractor", None)
         sampling_rate = int(getattr(feature_extractor, "sampling_rate", 16000))
@@ -184,16 +184,14 @@ class VoxtralTransformersSTTBackend(SpeechToTextBackend):
     def _load_model(self, model_class: Any) -> Any:
         try:
             return model_class.from_pretrained(
-                self._settings.model_id,
+                self._model_source,
                 device_map="auto",
             )
         except Exception as exc:
             if not self._is_accelerate_required_error(exc):
                 raise
-            LOGGER.warning(
-                "accelerate is not installed; loading Voxtral without device_map=auto"
-            )
-            return model_class.from_pretrained(self._settings.model_id)
+            LOGGER.warning("accelerate is not installed; loading Voxtral without device_map=auto")
+            return model_class.from_pretrained(self._model_source)
 
     @staticmethod
     def _is_accelerate_required_error(exc: Exception) -> bool:

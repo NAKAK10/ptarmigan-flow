@@ -25,6 +25,7 @@ def parse_stt_model(model: str) -> tuple[str, str]:
             "granite:ibm-granite/granite-4.0-1b-speech, "
             "voxtral:mistralai/Voxtral-Mini-4B-Realtime-2602, "
             "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602, "
+            "cohere:mlx-community/cohere-transcribe-2.0-8bit, "
             f"haas:{HAAS_HF_MODEL_ID})"
         )
     prefix, model_id = token.split(":", 1)
@@ -153,6 +154,21 @@ def create_stt_backend(
             trailing_silence_seconds=trailing_silence_seconds,
         )
         return GraniteTransformersSTTBackend(settings, post_processor=processor)
+
+    if prefix == "cohere":
+        if not _is_macos_arm64():
+            raise ValueError("cohere backend is supported only on macOS arm64")
+        from ptarmigan_flow.stt.cohere_mlx import CohereMLXSettings, CohereMLXSTTBackend
+
+        language = str(getattr(config, "language", "en")).strip().lower() or "en"
+        audio_cfg = getattr(config, "audio", None)
+        trailing_silence_seconds = float(getattr(audio_cfg, "trailing_silence_seconds", 1.0))
+        settings = CohereMLXSettings(
+            model_id=model_id,
+            language=language,
+            trailing_silence_seconds=trailing_silence_seconds,
+        )
+        return CohereMLXSTTBackend(settings, post_processor=processor)
 
     if prefix == "mlx":
         system = platform.system().strip().lower()

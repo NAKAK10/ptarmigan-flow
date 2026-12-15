@@ -15,6 +15,7 @@ import numpy as np
 
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.model_cache import resolve_local_model_source
 from ptarmigan_flow.stt.model_families import resolve_granite_mlx_model_id
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
@@ -44,6 +45,7 @@ class GraniteMLXSTTBackend(SpeechToTextBackend):
         self._model: Any | None = None
         self._transcribe: Any | None = None
         self._resolved_model_id = resolve_granite_mlx_model_id(settings.model_id)
+        self._model_source = resolve_local_model_source(self._resolved_model_id)
         self._warmup_running = False
         self._last_activity_at_monotonic: float | None = None
         self._state_lock = threading.Lock()
@@ -54,7 +56,9 @@ class GraniteMLXSTTBackend(SpeechToTextBackend):
             from mlx_audio.stt.generate import generate_transcription
             from mlx_audio.stt.utils import load_model
         except Exception as exc:  # pragma: no cover - optional runtime dependency
-            raise RuntimeError("mlx-audio package is required for granite backend on macOS") from exc
+            raise RuntimeError(
+                "mlx-audio package is required for granite backend on macOS"
+            ) from exc
 
         return load_model, generate_transcription
 
@@ -62,7 +66,7 @@ class GraniteMLXSTTBackend(SpeechToTextBackend):
         if self._ready:
             return "granite-mlx"
         load_model, generate_transcription = self._ensure_dependencies()
-        self._model = load_model(self._resolved_model_id)
+        self._model = load_model(self._model_source)
         self._transcribe = generate_transcription
         self._ready = True
         return "granite-mlx"

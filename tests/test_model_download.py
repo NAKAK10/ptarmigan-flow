@@ -4,6 +4,8 @@ from pathlib import Path
 
 import ptarmigan_flow.stt.model_download as model_download
 from ptarmigan_flow.stt.model_families import (
+    COHERE_HF_MODEL_ID,
+    COHERE_MLX_MODEL_ID,
     GRANITE_HF_MODEL_ID,
     GRANITE_MLX_MODEL_ID,
     VOXTRAL_HF_MODEL_ID,
@@ -30,6 +32,10 @@ def test_resolve_download_repo_id_resolves_runtime_hf_repos_on_macos_arm64(
         model_download.resolve_download_repo_id(f"voxtral:{VOXTRAL_HF_MODEL_ID}")
         == VOXTRAL_MLX_MODEL_ID
     )
+    assert (
+        model_download.resolve_download_repo_id(f"cohere:{COHERE_HF_MODEL_ID}")
+        == COHERE_MLX_MODEL_ID
+    )
 
 
 def test_resolve_download_repo_id_returns_none_for_non_snapshot_models() -> None:
@@ -53,12 +59,7 @@ def test_is_model_downloaded_checks_huggingface_snapshot_cache(
     assert model_download.is_model_downloaded(token) is False
 
     snapshot = (
-        tmp_path
-        / "hf-home"
-        / "hub"
-        / "models--vendor--example-model"
-        / "snapshots"
-        / "abc123"
+        tmp_path / "hf-home" / "hub" / "models--vendor--example-model" / "snapshots" / "abc123"
     )
     snapshot.mkdir(parents=True)
     assert model_download.is_model_downloaded(token) is False

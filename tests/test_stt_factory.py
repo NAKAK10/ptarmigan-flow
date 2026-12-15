@@ -44,6 +44,10 @@ def test_parse_stt_model_supports_prefixed_tokens() -> None:
         "vllm",
         "mistralai/Voxtral-Mini-4B-Realtime-2602",
     )
+    assert parse_stt_model("cohere:mlx-community/cohere-transcribe-2.0-8bit") == (
+        "cohere",
+        "mlx-community/cohere-transcribe-2.0-8bit",
+    )
 
 
 def test_parse_stt_model_rejects_invalid_shape() -> None:
@@ -54,6 +58,15 @@ def test_parse_stt_model_rejects_invalid_shape() -> None:
 def test_create_stt_backend_builds_moonshine_backend() -> None:
     backend = create_stt_backend(_config("moonshine:base"))
     assert backend.__class__.__name__ == "MoonshineSTTBackend"
+
+
+def test_create_stt_backend_builds_cohere_backend(monkeypatch) -> None:
+    monkeypatch.setattr(factory_module, "_is_macos_arm64", lambda: True)
+    backend = create_stt_backend(_config("cohere:mlx-community/cohere-transcribe-2.0-8bit"))
+    assert backend.__class__.__name__ == "CohereMLXSTTBackend"
+    assert backend._settings.language == "ja"
+    assert backend._settings.trailing_silence_seconds == 1.0
+    assert backend._resolved_model_id == "mlx-community/cohere-transcribe-2.0-8bit"
 
 
 def test_create_stt_backend_builds_vllm_backend() -> None:

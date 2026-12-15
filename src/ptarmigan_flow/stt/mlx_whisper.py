@@ -10,6 +10,7 @@ import numpy as np
 
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.model_cache import resolve_local_model_source
 from ptarmigan_flow.stt.model_families import resolve_whisper_mlx_model_id
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
@@ -37,6 +38,7 @@ class MLXWhisperSTTBackend(SpeechToTextBackend):
         self._post_processor = post_processor or NoopTextPostProcessor()
         self._ready = False
         self._resolved_model_id = resolve_whisper_mlx_model_id(settings.model_id)
+        self._model_source = resolve_local_model_source(self._resolved_model_id)
         self._last_activity_at_monotonic: float | None = None
 
     @staticmethod
@@ -44,9 +46,7 @@ class MLXWhisperSTTBackend(SpeechToTextBackend):
         try:
             import mlx_whisper  # type: ignore
         except Exception as exc:  # pragma: no cover - optional runtime dependency
-            raise RuntimeError(
-                "mlx-whisper package is required for mlx STT backend"
-            ) from exc
+            raise RuntimeError("mlx-whisper package is required for mlx STT backend") from exc
         return mlx_whisper
 
     def preflight_model(self) -> str:
@@ -109,7 +109,7 @@ class MLXWhisperSTTBackend(SpeechToTextBackend):
         mlx_whisper = self._ensure_dependency()
         return mlx_whisper.transcribe(
             self._prepare_waveform(audio, sample_rate=sample_rate),
-            path_or_hf_repo=self._resolved_model_id,
+            path_or_hf_repo=self._model_source,
             language=self._settings.language,
         )
 

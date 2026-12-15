@@ -3,22 +3,21 @@
 from __future__ import annotations
 
 import io
-import os
 import platform
 from collections.abc import Callable, Iterable, Iterator
-from pathlib import Path
 from typing import Any
 
 from tqdm.auto import tqdm
 
 from ptarmigan_flow.stt.factory import parse_stt_model
 from ptarmigan_flow.stt.haas_artifact import HAAS_Q4_K_ARTIFACT
+from ptarmigan_flow.stt.model_cache import huggingface_cache_hub_dir
 from ptarmigan_flow.stt.model_families import resolve_runtime_model_id
 
 ProgressCallback = Callable[[float | None, str], None]
 SnapshotDownload = Callable[..., object]
 
-_SNAPSHOT_PREFIXES = {"granite", "mlx", "voxtral"}
+_SNAPSHOT_PREFIXES = {"cohere", "granite", "mlx", "voxtral"}
 
 
 def _is_macos_arm64() -> bool:
@@ -39,17 +38,6 @@ def resolve_download_repo_id(token: str) -> str | None:
         model_id=model_id,
         macos_arm64=_is_macos_arm64(),
     )
-
-
-def huggingface_cache_hub_dir() -> Path:
-    """Return Hugging Face Hub's local cache directory."""
-    hf_home = os.environ.get("HF_HOME")
-    if hf_home:
-        return Path(hf_home).expanduser() / "hub"
-    xdg_cache_home = os.environ.get("XDG_CACHE_HOME")
-    if xdg_cache_home:
-        return Path(xdg_cache_home).expanduser() / "huggingface" / "hub"
-    return Path.home() / ".cache" / "huggingface" / "hub"
 
 
 def is_huggingface_repo_downloaded(repo_id: str) -> bool:

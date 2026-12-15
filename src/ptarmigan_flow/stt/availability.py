@@ -24,6 +24,7 @@ _BACKEND_VARIANTS: dict[str, tuple[_BackendVariant, ...]] = {
         ("ptarmigan_flow.stt.voxtral_mlx", ("voxmlx", "mistral_common")),
         ("ptarmigan_flow.stt.voxtral_transformers", ("transformers", "mistral_common")),
     ),
+    "cohere": (("ptarmigan_flow.stt.cohere_mlx", ("mlx_audio",)),),
 }
 
 

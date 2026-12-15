@@ -222,12 +222,17 @@ class InProcessDaemonController:
                 if cancelled:
                     daemon.stop()
                     return
-                config = getattr(daemon, "config", None)
-                model = str(getattr(getattr(config, "stt", None), "model", ""))
-                if model.startswith("haas:"):
-                    # Haas owns a direct process, so preflight is cancellable and
-                    # stays off the GUI thread. Other backends keep their behavior.
-                    daemon.transcriber.preflight_model()
+                preflight = getattr(daemon.transcriber, "preflight_model", None)
+                if callable(preflight):
+                    # Preload the configured model once on the daemon thread so
+                    # the first hotkey hold does not pay model-load latency.
+                    preflight()
+                    warmup = getattr(daemon.transcriber, "warmup_for_low_latency", None)
+                    if callable(warmup) and not stop_requested.is_set():
+                        try:
+                            warmup()
+                        except Exception:
+                            LOGGER.warning("Startup model warmup failed", exc_info=True)
                 if not stop_requested.is_set():
                     daemon.run_forever()
             except Exception as exc:

@@ -14,6 +14,7 @@ import numpy as np
 
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.model_cache import resolve_local_model_source
 from ptarmigan_flow.stt.model_families import resolve_voxtral_mlx_model_id
 from ptarmigan_flow.stt.realtime_capability import supports_realtime_input_model
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
@@ -49,6 +50,7 @@ class VoxtralMLXSTTBackend(SpeechToTextBackend):
         self._prompt_tokens: list[int] = []
         self._n_delay_tokens = 6
         self._resolved_model_id = self._resolve_model_id(settings.model_id)
+        self._model_source = resolve_local_model_source(self._resolved_model_id)
         self._last_activity_at_monotonic: float | None = None
 
     @staticmethod
@@ -83,7 +85,7 @@ class VoxtralMLXSTTBackend(SpeechToTextBackend):
         if self._ready:
             return "voxtral-mlx"
         voxmlx, generate, special_token_policy = self._ensure_dependencies()
-        model, tokenizer, _config = voxmlx.load_model(self._resolved_model_id)
+        model, tokenizer, _config = voxmlx.load_model(self._model_source)
         prompt_tokens, n_delay_tokens = self._build_prompt_tokens(tokenizer)
         self._model = model
         self._tokenizer = tokenizer

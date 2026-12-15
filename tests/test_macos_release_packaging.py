@@ -326,7 +326,7 @@ def test_release_requirements_include_arm64_mlx_backends() -> None:
     }
 
     assert {
-        "mlx-audio>=0.4.1",
+        "mlx-audio>=0.6.11",
         "mlx-whisper>=0.4.2",
         "voxmlx>=0.0.2",
         "mistral-common[audio]>=1.5.0",

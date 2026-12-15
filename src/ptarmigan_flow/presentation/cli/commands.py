@@ -2402,6 +2402,12 @@ def cmd_run(args: argparse.Namespace) -> int:
                 )
         backend = daemon.transcriber.preflight_model()
         LOGGER.info(_green("Model preflight OK (%s)", stderr=True), backend)
+        warmup = getattr(daemon.transcriber, "warmup_for_low_latency", None)
+        if callable(warmup):
+            try:
+                warmup()
+            except Exception:
+                LOGGER.warning("Startup model warmup failed", exc_info=True)
         runtime_status = getattr(daemon.transcriber, "runtime_status", None)
         if callable(runtime_status):
             LOGGER.info(runtime_status())

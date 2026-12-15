@@ -12,6 +12,7 @@ import numpy as np
 
 from ptarmigan_flow.ports.runtime import BackendWarmState, format_backend_warm_state
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.model_cache import resolve_local_model_source
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 
@@ -44,13 +45,16 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
         self._torch: Any | None = None
         self._target_sample_rate = 16000
         self._last_activity_at_monotonic: float | None = None
+        self._model_source = resolve_local_model_source(settings.model_id)
 
     @staticmethod
     def _ensure_dependencies() -> tuple[Any, Any, Any]:
         try:
             import torch
         except Exception as exc:  # pragma: no cover - optional runtime dependency
-            raise RuntimeError("torch package is required for granite transformers backend") from exc
+            raise RuntimeError(
+                "torch package is required for granite transformers backend"
+            ) from exc
 
         try:
             from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
@@ -66,7 +70,7 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
             return "granite-transformers"
 
         torch, AutoModelForSpeechSeq2Seq, AutoProcessor = self._ensure_dependencies()
-        processor = AutoProcessor.from_pretrained(self._settings.model_id)
+        processor = AutoProcessor.from_pretrained(self._model_source)
         model = self._load_model(AutoModelForSpeechSeq2Seq, torch)
         tokenizer = getattr(processor, "tokenizer", None)
         if tokenizer is None:
@@ -140,7 +144,9 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
         return False
 
     def warm_state(self) -> BackendWarmState:
-        ready = self._processor is not None and self._model is not None and self._tokenizer is not None
+        ready = (
+            self._processor is not None and self._model is not None and self._tokenizer is not None
+        )
         return BackendWarmState(
             resource_mode="in_process",
             ready=ready,
@@ -203,7 +209,7 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
         if bool(torch.cuda.is_available()):
             try:
                 model = model_class.from_pretrained(
-                    self._settings.model_id,
+                    self._model_source,
                     device_map="auto",
                     torch_dtype=torch.bfloat16,
                 )
@@ -214,7 +220,7 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
                     "accelerate is not installed; loading Granite without device_map=auto"
                 )
                 model = model_class.from_pretrained(
-                    self._settings.model_id,
+                    self._model_source,
                     torch_dtype=torch.bfloat16,
                 )
                 to_fn = getattr(model, "to", None)
@@ -224,16 +230,14 @@ class GraniteTransformersSTTBackend(SpeechToTextBackend):
 
         try:
             model = model_class.from_pretrained(
-                self._settings.model_id,
+                self._model_source,
                 device_map="cpu",
             )
         except Exception as exc:
             if not self._is_accelerate_required_error(exc):
                 raise
-            LOGGER.warning(
-                "accelerate is not installed; loading Granite without device_map=cpu"
-            )
-            model = model_class.from_pretrained(self._settings.model_id)
+            LOGGER.warning("accelerate is not installed; loading Granite without device_map=cpu")
+            model = model_class.from_pretrained(self._model_source)
         to_fn = getattr(model, "to", None)
         if callable(to_fn):
             model = to_fn("cpu")

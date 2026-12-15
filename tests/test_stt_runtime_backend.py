@@ -40,6 +40,16 @@ def test_create_runtime_stt_backend_isolates_local_backends() -> None:
         backend.close()
 
 
+def test_create_runtime_stt_backend_isolates_cohere_backend() -> None:
+    backend = create_runtime_stt_backend(
+        _config("cohere:mlx-community/cohere-transcribe-2.0-8bit")
+    )
+    try:
+        assert isinstance(backend, IsolatedSpeechToTextBackend)
+    finally:
+        backend.close()
+
+
 def test_create_runtime_stt_backend_keeps_vllm_direct() -> None:
     backend = create_runtime_stt_backend(
         _config("vllm:mistralai/Voxtral-Mini-4B-Realtime-2602")
