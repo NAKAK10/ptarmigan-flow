@@ -72,7 +72,7 @@ def test_cmd_config_stt_prompts_vllm_preset_when_needed(tmp_path, monkeypatch) -
     monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
     _install_input_sequence(
         monkeypatch,
-        ["7", "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602", "45", "2"],
+        ["8", "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602", "45", "2"],
     )
 
     result = commands.cmd_config(argparse.Namespace(config=str(cfg_path), config_target="stt"))
@@ -166,10 +166,13 @@ def test_launchd_agent_opt_in_skips_preflight(tmp_path, monkeypatch, capsys) -> 
         raise AssertionError("LaunchAgent setup must not construct or probe the CLI client")
 
     monkeypatch.setattr(commands, "LLMPostProcessor", fail_if_constructed)
-    assert commands._resolve_launchd_llm_enabled_override_for_command(
-        current_override=None,
-        preflight_func=lambda: commands._preflight_llm_for_launchd(load_config(cfg_path)),
-    ) is True
+    assert (
+        commands._resolve_launchd_llm_enabled_override_for_command(
+            current_override=None,
+            preflight_func=lambda: commands._preflight_llm_for_launchd(load_config(cfg_path)),
+        )
+        is True
+    )
     assert "CLI first runs when correcting text" in capsys.readouterr().out
 
 

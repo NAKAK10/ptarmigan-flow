@@ -21,6 +21,11 @@ class _CountingPostProcessor:
         return f"post:{text}"
 
 
+@pytest.fixture(autouse=True)
+def _skip_local_cache(monkeypatch) -> None:
+    monkeypatch.setattr(whisper_module, "resolve_local_model_source", lambda model_id: model_id)
+
+
 def _make_backend(post_processor=None) -> MLXWhisperSTTBackend:
     settings = MLXWhisperBackendSettings(
         model_id=WHISPER_HF_MODEL_ID,

@@ -642,19 +642,61 @@ def test_haas_gui_stop_during_preflight_never_starts_recording(monkeypatch, tmp_
     assert controller.last_error is None
 
 
-def test_other_backend_gui_start_does_not_gain_preflight(monkeypatch, tmp_path) -> None:
+def test_gui_start_preflights_and_warms_any_backend_before_recording(monkeypatch, tmp_path) -> None:
     daemon = _FakeDaemon()
     daemon.config = AppConfig()
+    events: list[str] = []
+    main_thread = threading.get_ident()
 
-    def unexpected():
-        raise AssertionError("Existing backend startup must stay unchanged")
+    def preflight():
+        assert threading.get_ident() != main_thread
+        assert daemon.run_calls == 0
+        events.append("preflight")
 
-    daemon.transcriber.preflight_model = unexpected
+    def warmup():
+        assert threading.get_ident() != main_thread
+        assert daemon.run_calls == 0
+        events.append("warmup")
+
+    def run_forever():
+        events.append("run")
+        daemon.run_calls += 1
+        daemon.started.set()
+
+    daemon.transcriber.preflight_model = preflight
+    daemon.transcriber.warmup_for_low_latency = warmup
+    daemon.run_forever = run_forever
     monkeypatch.setattr(controller_module, "build_daemon_from_config", lambda *a, **k: daemon)
     controller = InProcessDaemonController(tmp_path / "config.toml")
     controller.start()
     try:
         assert daemon.started.wait(timeout=1)
+        assert events == ["preflight", "warmup", "run"]
+        assert controller.last_error is None
+    finally:
+        controller.stop()
+
+
+def test_gui_start_warmup_failure_still_starts_daemon(monkeypatch, tmp_path) -> None:
+    daemon = _FakeDaemon()
+    daemon.config = AppConfig()
+    events: list[str] = []
+
+    def preflight():
+        events.append("preflight")
+
+    def warmup():
+        events.append("warmup")
+        raise RuntimeError("warmup failed")
+
+    daemon.transcriber.preflight_model = preflight
+    daemon.transcriber.warmup_for_low_latency = warmup
+    monkeypatch.setattr(controller_module, "build_daemon_from_config", lambda *a, **k: daemon)
+    controller = InProcessDaemonController(tmp_path / "config.toml")
+    controller.start()
+    try:
+        assert daemon.started.wait(timeout=1)
+        assert events == ["preflight", "warmup"]
         assert controller.last_error is None
     finally:
         controller.stop()

@@ -22,7 +22,7 @@ from ptarmigan_flow.stt.base import SpeechToTextBackend
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
 from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
 
-_LOCAL_BACKEND_PREFIXES = frozenset({"moonshine", "granite", "voxtral", "mlx"})
+_LOCAL_BACKEND_PREFIXES = frozenset({"moonshine", "granite", "voxtral", "mlx", "cohere"})
 _CONTROL_TIMEOUT_SECONDS = 5.0
 _CHILD_STARTUP_TIMEOUT_SECONDS = 10.0
 _PREFLIGHT_TIMEOUT_SECONDS = 600.0
@@ -161,7 +161,7 @@ class IsolatedSpeechToTextBackend(SpeechToTextBackend):
             ready=False,
             warmed=False,
             warmup_running=False,
-            supports_keydown_warmup=self._backend_prefix == "granite",
+            supports_keydown_warmup=self._backend_prefix in {"granite", "cohere"},
             last_activity_at_monotonic=None,
         )
 

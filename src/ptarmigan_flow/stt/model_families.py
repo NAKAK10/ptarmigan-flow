@@ -10,6 +10,8 @@ GRANITE_HF_MODEL_ID = "ibm-granite/granite-4.0-1b-speech"
 GRANITE_MLX_MODEL_ID = "mlx-community/granite-4.0-1b-speech-8bit"
 WHISPER_HF_MODEL_ID = "openai/whisper-large-v3-turbo"
 WHISPER_MLX_MODEL_ID = "mlx-community/whisper-large-v3-turbo"
+COHERE_HF_MODEL_ID = "CohereLabs/cohere-transcribe-2.0"
+COHERE_MLX_MODEL_ID = "mlx-community/cohere-transcribe-2.0-8bit"
 
 
 def validate_stt_language(model: str, language: str) -> None:
@@ -52,6 +54,13 @@ def resolve_whisper_mlx_model_id(model_id: str) -> str:
     return normalized
 
 
+def resolve_cohere_mlx_model_id(model_id: str) -> str:
+    normalized = model_id.strip()
+    if normalized.lower() == COHERE_HF_MODEL_ID.lower():
+        return COHERE_MLX_MODEL_ID
+    return normalized
+
+
 def resolve_runtime_model_id(
     *,
     prefix: str,
@@ -68,4 +77,6 @@ def resolve_runtime_model_id(
         return resolve_granite_mlx_model_id(normalized_model_id)
     if normalized_prefix == "mlx" and macos_arm64:
         return resolve_whisper_mlx_model_id(normalized_model_id)
+    if normalized_prefix == "cohere" and macos_arm64:
+        return resolve_cohere_mlx_model_id(normalized_model_id)
     return normalized_model_id

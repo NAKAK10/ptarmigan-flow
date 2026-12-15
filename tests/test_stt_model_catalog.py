@@ -55,6 +55,7 @@ def test_verified_model_entries_tokens_in_order() -> None:
         f"granite:{GRANITE_HF_MODEL_ID}",
         f"mlx:{WHISPER_HF_MODEL_ID}",
         f"voxtral:{VOXTRAL_HF_MODEL_ID}",
+        "cohere:mlx-community/cohere-transcribe-2.0-8bit",
         f"haas:{HAAS_HF_MODEL_ID}",
     ]
     assert all(entry.verified for entry in entries)
