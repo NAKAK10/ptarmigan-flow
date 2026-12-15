@@ -8,6 +8,8 @@ from ptarmigan_flow.stt.cohere_mlx import CohereMLXSettings, CohereMLXSTTBackend
 from ptarmigan_flow.stt.model_families import (
     COHERE_HF_MODEL_ID,
     COHERE_MLX_MODEL_ID,
+    COHERE_NANO_HF_MODEL_ID,
+    COHERE_NANO_MLX_MODEL_ID,
     resolve_cohere_mlx_model_id,
 )
 
@@ -59,6 +61,7 @@ def _install_fake_dependencies(monkeypatch, model: _FakeModel) -> None:
 
 def test_resolves_hf_model_id_to_mlx_checkpoint() -> None:
     assert resolve_cohere_mlx_model_id(COHERE_HF_MODEL_ID) == COHERE_MLX_MODEL_ID
+    assert resolve_cohere_mlx_model_id(COHERE_NANO_HF_MODEL_ID) == COHERE_NANO_MLX_MODEL_ID
     assert (
         resolve_cohere_mlx_model_id("mlx-community/cohere-transcribe-2.0-bf16")
         == "mlx-community/cohere-transcribe-2.0-bf16"

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ptarmigan_flow.stt.model_families import (
     COHERE_MLX_MODEL_ID,
+    COHERE_NANO_MLX_MODEL_ID,
     GRANITE_HF_MODEL_ID,
     HAAS_HF_MODEL_ID,
     VOXTRAL_HF_MODEL_ID,
@@ -81,6 +82,17 @@ def verified_model_entries() -> list[CatalogEntry]:
             label="Cohere Transcribe 2.0 (MLX 8-bit)",
             description=(
                 "2B multilingual model (14 languages incl. Japanese); ~2.6 GB; fast MLX inference."
+            ),
+            verified=True,
+            source="preset",
+        ),
+        CatalogEntry(
+            token=f"cohere:{COHERE_NANO_MLX_MODEL_ID}",
+            backend="cohere",
+            label="Cohere Transcribe 2.0 Nano (MLX 8-bit)",
+            description=(
+                "450M lightweight multilingual model (14 languages incl. Japanese); "
+                "fastest MLX inference, ~640 MB memory."
             ),
             verified=True,
             source="preset",
