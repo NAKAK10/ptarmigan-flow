@@ -8,7 +8,13 @@ from importlib.metadata import version as _dist_version
 from importlib.util import find_spec
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller import isolated
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
 
 
 def _app_version() -> str:
@@ -42,6 +48,7 @@ WEBUI_SOURCE = ROOT / "src/ptarmigan_flow/webui"
 RESOURCES_SOURCE = ROOT / "src/ptarmigan_flow/resources"
 APP_VERSION = _app_version()
 TARGET_ARCH = _target_arch()
+BUNDLE_KANARIA = os.environ.get("PTARMIGAN_BUNDLE_KANARIA") == "1"
 datas = [
     (str(ROOT / "config.example.toml"), "."),
     (str(WEBUI_SOURCE), "ptarmigan_flow/webui"),
@@ -68,7 +75,6 @@ OPTIONAL_BACKEND_PACKAGE_EXCLUDES = (
     "torch",
     "torchvision",
     "torchaudio",
-    "sherpa_onnx",
     "sklearn",
     "pytest",
 )
@@ -180,6 +186,42 @@ if _missing_app_modules:
 
 hiddenimports = [name for name in _app_submodules if _keep_release_module(name)]
 
+
+@isolated.decorate
+def _check_kanaria_runtime():
+    from sherpa_onnx import OfflineRecognizer
+
+    if not callable(OfflineRecognizer.from_transducer):
+        raise RuntimeError("Missing Sherpa-ONNX transducer API")
+
+
+if BUNDLE_KANARIA:
+    if TARGET_ARCH != "arm64" or platform.machine() != "arm64":
+        raise SystemExit("Kanaria bundling requires a native arm64 build.")
+    _kanaria_distributions = ("sherpa-onnx", "sherpa-onnx-core")
+    try:
+        for distribution in _kanaria_distributions:
+            if _dist_version(distribution) != "2.0.3":
+                raise RuntimeError(f"{distribution} must be version 2.0.3")
+        _check_kanaria_runtime()
+    except (PackageNotFoundError, RuntimeError) as exc:
+        raise SystemExit(
+            "Install packaging/macos/requirements-kanaria-arm64.txt into the build "
+            f"environment before enabling Kanaria bundling. {exc}"
+        ) from exc
+    # The extension and its @rpath-linked dylibs come from separate wheels.
+    # Keep the dylibs beside the extension and let PyInstaller rewrite/sign them.
+    _kanaria_libraries = collect_dynamic_libs("sherpa_onnx")
+    if not any(
+        Path(source).name == "libonnxruntime.dylib" and dest == "sherpa_onnx/lib"
+        for source, dest in _kanaria_libraries
+    ):
+        raise SystemExit("Missing Sherpa-ONNX libonnxruntime.dylib beside the extension.")
+    binaries += _kanaria_libraries
+    hiddenimports += ["sherpa_onnx.lib._sherpa_onnx"]
+    for distribution in _kanaria_distributions:
+        datas += copy_metadata(distribution)
+
 # The app bundles the MLX inference engines so any supported MLX model works
 # locally; model weights themselves are downloaded on demand at runtime. Torch /
 # Transformers fallbacks remain CLI/Homebrew-only to keep the artifact smaller.
@@ -212,6 +254,7 @@ a = Analysis(
     excludes=[
         *OPTIONAL_BACKEND_MODULE_PREFIXES,
         *OPTIONAL_BACKEND_PACKAGE_EXCLUDES,
+        *(["sherpa_onnx"] if not BUNDLE_KANARIA else []),
     ],
     noarchive=False,
 )

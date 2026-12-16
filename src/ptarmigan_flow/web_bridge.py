@@ -330,7 +330,7 @@ class WebBridgeDispatcher:
         errors.extend(_validate_llm_payload(llm_payload))
         if errors:
             result = {"saved": False, "errors": errors}
-            if model.startswith("haas:") and "language" in errors:
+            if model.startswith(("haas:", "kanaria:")) and "language" in errors:
                 result["message"] = settings_language_error(model, language)
             return result
 

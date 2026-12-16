@@ -2802,6 +2802,25 @@ def _restart_daemon(controller) -> None:
     controller._start_daemon_if_ready(_granted_report())
 
 
+@pytest.mark.parametrize(
+    "model_token", [macos_app.COHERE_NANO_MODEL_TOKEN, macos_app.KANARIA_MODEL_TOKEN]
+)
+def test_app_start_waits_for_explicit_download(monkeypatch, model_token) -> None:
+    controller, _llm_cfg, alerts, _choices = _llm_ask_controller(monkeypatch, "never")
+    controller._configured_model_token = lambda: model_token
+    monkeypatch.setattr(macos_app.model_download, "is_model_downloaded", lambda _token: False)
+    downloads = []
+    controller._start_model_download = lambda *args: downloads.append(args)
+    controller._push_daemon_state = lambda: None
+
+    message = controller._start_daemon_if_ready(_granted_report())
+
+    assert message == controller._strings()["selected_model_download_required_message"]
+    assert downloads == []
+    assert alerts == []
+    assert not controller.daemon_controller.is_running
+
+
 def test_llm_ask_mode_shows_alert_and_use_enables_llm(monkeypatch) -> None:
     controller, _llm_cfg, alerts, choices = _llm_ask_controller(monkeypatch, "ask")
     choices.append(0)
