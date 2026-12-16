@@ -6,6 +6,7 @@ import json
 import os
 from dataclasses import dataclass
 
+from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_TOKEN
 from ptarmigan_flow.stt.model_families import (
     COHERE_MLX_MODEL_ID,
     COHERE_NANO_MLX_MODEL_ID,
@@ -109,6 +110,14 @@ def verified_model_entries() -> list[CatalogEntry]:
             verified=True,
             source="preset",
         ),
+        CatalogEntry(
+            token=KANARIA_MODEL_TOKEN,
+            backend="kanaria",
+            label="Kanaria v1.0 (INT8)",
+            description="Japanese utterance transcription on CPU. Requires sherpa-onnx.",
+            verified=True,
+            source="preset",
+        ),
     ]
 
 
@@ -143,6 +152,8 @@ def search_hub_models(
 
     if backend == "haas":
         raise ValueError("Haas uses its pinned Q4_K preset; arbitrary Hub GGUFs are not supported")
+    if backend == "kanaria":
+        raise ValueError(f"Kanaria uses the pinned {KANARIA_MODEL_TOKEN} preset")
 
     params = urlencode(
         {

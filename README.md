@@ -152,6 +152,22 @@ Hub results are marked `unverified Hub result`; they keep the same `stt.model = 
 
 Use `pflow config language` or `pflow init` to select `en`, `ja`, `zh`, or a custom language code with descriptions.
 
+### Kanaria Japanese transcription
+
+The optional [Kanaria v1.0](https://huggingface.co/Parakeet-Inc/kanaria) preset runs on
+the CPU and returns a transcript when you finish recording. It supports Japanese
+utterances up to 60 seconds. Install the runtime in the Python environment that runs
+`pflow`. The packaged macOS app does not bundle this runtime.
+
+```bash
+uv pip install --only-binary :all: 'sherpa-onnx==2.0.3'
+pflow config language  # Choose ja
+pflow list model       # Choose kanaria:Parakeet-Inc/kanaria
+```
+
+The first run downloads the four INT8 preset files (about 287 MB). Subsequent runs
+can load them from the Hugging Face cache and transcribe offline.
+
 ## Optional AI text correction
 
 Enable correction in **Settings → LLM Correction** or with `pflow config text`. In addition

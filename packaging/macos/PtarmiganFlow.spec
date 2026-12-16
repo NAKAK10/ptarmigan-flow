@@ -68,6 +68,7 @@ OPTIONAL_BACKEND_PACKAGE_EXCLUDES = (
     "torch",
     "torchvision",
     "torchaudio",
+    "sherpa_onnx",
     "sklearn",
     "pytest",
 )

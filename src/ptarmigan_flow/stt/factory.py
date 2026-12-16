@@ -5,6 +5,7 @@ from __future__ import annotations
 import platform
 
 from ptarmigan_flow.stt.base import SpeechToTextBackend
+from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_TOKEN
 from ptarmigan_flow.stt.model_families import (
     HAAS_HF_MODEL_ID,
     WHISPER_HF_MODEL_ID,
@@ -26,14 +27,14 @@ def parse_stt_model(model: str) -> tuple[str, str]:
             "voxtral:mistralai/Voxtral-Mini-4B-Realtime-2602, "
             "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602, "
             "cohere:mlx-community/cohere-transcribe-2.0-8bit, "
-            f"haas:{HAAS_HF_MODEL_ID})"
+            f"haas:{HAAS_HF_MODEL_ID}, {KANARIA_MODEL_TOKEN})"
         )
     prefix, model_id = token.split(":", 1)
     prefix = prefix.strip().lower()
     model_id = model_id.strip()
     if not prefix or not model_id:
         raise ValueError("stt.model must include both backend prefix and model identifier")
-    if prefix == "haas":
+    if prefix in {"haas", "kanaria"}:
         resolve_runtime_model_id(prefix=prefix, model_id=model_id, macos_arm64=False)
     return prefix, model_id
 
@@ -47,6 +48,16 @@ def create_stt_backend(
     model_token = str(getattr(stt_cfg, "model", "")).strip()
     prefix, model_id = parse_stt_model(model_token)
     processor = post_processor or NoopTextPostProcessor()
+
+    if prefix == "kanaria":
+        from ptarmigan_flow.stt.kanaria import KanariaSTTBackend
+
+        validate_stt_language(model_token, str(getattr(config, "language", "en")))
+        audio_cfg = getattr(config, "audio", None)
+        return KanariaSTTBackend(
+            trailing_silence_seconds=float(getattr(audio_cfg, "trailing_silence_seconds", 1.0)),
+            post_processor=processor,
+        )
 
     if prefix == "haas":
         from ptarmigan_flow.stt.haas import HaasBackendSettings, HaasSTTBackend
