@@ -100,6 +100,7 @@ REQUIRED_KEYS = {
     "microphone_body",
     "microphone_title",
     "model_unavailable_message",
+    "selected_model_download_required_message",
     "open_config_advanced_button",
     "open_setup_menu",
     "open_system_settings_button",

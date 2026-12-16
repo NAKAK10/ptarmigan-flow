@@ -15,6 +15,7 @@ COHERE_HF_MODEL_ID = "CohereLabs/cohere-transcribe-2.0"
 COHERE_MLX_MODEL_ID = "mlx-community/cohere-transcribe-2.0-8bit"
 COHERE_NANO_HF_MODEL_ID = "CohereLabs/cohere-transcribe-2.0-nano"
 COHERE_NANO_MLX_MODEL_ID = "mlx-community/cohere-transcribe-2.0-nano-8bit"
+COHERE_NANO_MODEL_TOKEN = f"cohere:{COHERE_NANO_MLX_MODEL_ID}"
 
 
 def validate_stt_language(model: str, language: str) -> None:

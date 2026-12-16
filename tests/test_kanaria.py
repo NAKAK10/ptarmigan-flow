@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from ptarmigan_flow.config import AppConfig, load_config
+from ptarmigan_flow.config import AppConfig, load_config, write_config
 from ptarmigan_flow.presentation.cli import commands
 from ptarmigan_flow.stt import availability, model_download
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
@@ -19,10 +19,12 @@ from ptarmigan_flow.stt.kanaria_artifact import (
     KANARIA_MODEL_TOKEN,
     KANARIA_REVISION,
 )
+from ptarmigan_flow.stt.model_families import COHERE_NANO_MODEL_TOKEN
 from ptarmigan_flow.stt.runtime_backend import (
     IsolatedSpeechToTextBackend,
     create_runtime_stt_backend,
 )
+from ptarmigan_flow.web_bridge import BridgeDependencies, WebBridgeDispatcher
 
 
 @pytest.fixture
@@ -58,17 +60,99 @@ def test_kanaria_config_and_factory(tmp_path) -> None:
     assert KANARIA_MODEL_TOKEN in commands._stt_model_presets()
 
 
+def test_fresh_packaged_arm64_config_defaults_to_nano(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    path = tmp_path / "config.toml"
+
+    assert load_config(path).stt.model == COHERE_NANO_MODEL_TOKEN
+    write_config(path, AppConfig(language="ja", stt={"model": KANARIA_MODEL_TOKEN}))
+    assert load_config(path).stt.model == KANARIA_MODEL_TOKEN
+
+
 @pytest.mark.parametrize(
-    ("runtime_installed", "frozen"), [(False, False), (True, False), (True, True)]
+    ("frozen", "machine", "runtime_found", "native_import", "expected"),
+    [
+        (False, "arm64", False, False, False),
+        (False, "x86_64", True, False, True),
+        (True, "arm64", True, True, True),
+        (True, "arm64", True, False, False),
+        (True, "arm64", False, False, False),
+        (True, "x86_64", True, True, False),
+    ],
 )
-def test_kanaria_app_catalog_gates_on_runtime(monkeypatch, runtime_installed, frozen) -> None:
+def test_kanaria_app_catalog_gates_on_runtime(
+    monkeypatch, frozen, machine, runtime_found, native_import, expected
+) -> None:
     def find_spec(name: str) -> object | None:
-        return object() if name != "sherpa_onnx" or runtime_installed else None
+        return object() if name != "sherpa_onnx" or runtime_found else None
 
     monkeypatch.setattr(availability.importlib.util, "find_spec", find_spec)
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("platform.machine", lambda: machine)
+    monkeypatch.setitem(
+        sys.modules,
+        "sherpa_onnx",
+        SimpleNamespace(OfflineRecognizer=Mock()) if native_import else None,
+    )
     models = {entry.token for entry in availability.available_model_entries()}
-    assert (KANARIA_MODEL_TOKEN in models) == (runtime_installed and not frozen)
+    assert (KANARIA_MODEL_TOKEN in models) is expected
+
+
+def test_packaged_kanaria_picker_and_explicit_download(snapshot, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    runtime = SimpleNamespace(OfflineRecognizer=Mock())
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", runtime)
+    find_spec = availability.importlib.util.find_spec
+    monkeypatch.setattr(
+        availability.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "sherpa_onnx" else find_spec(name),
+    )
+    download = Mock(return_value=True)
+    bridge = WebBridgeDispatcher(deps=BridgeDependencies(start_model_download=download))
+
+    def kanaria_entry() -> dict:
+        return next(
+            entry
+            for entry in bridge.handle_action("listModels", {})["models"]
+            if entry["token"] == KANARIA_MODEL_TOKEN
+        )
+
+    assert kanaria_entry()["downloaded"] is False
+    download.assert_not_called()
+    payload = {"model": KANARIA_MODEL_TOKEN}
+    assert bridge.handle_action("downloadModel", payload)["started"] is True
+    download.assert_called_once_with(KANARIA_MODEL_TOKEN)
+
+    _write_artifact_files(snapshot)
+    assert kanaria_entry()["downloaded"] is True
+    assert bridge.handle_action("downloadModel", payload)["already_downloaded"] is True
+    download.assert_called_once()
+
+
+def test_frozen_kanaria_preflight_requires_explicit_download(snapshot, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    runtime = Mock()
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(OfflineRecognizer=runtime))
+    download = Mock()
+    monkeypatch.setattr("ptarmigan_flow.stt.kanaria.download_model", download)
+
+    backend = KanariaSTTBackend()
+    with pytest.raises(RuntimeError, match="Download Kanaria in Settings"):
+        backend.preflight_model()
+    runtime.from_transducer.assert_not_called()
+
+    _write_artifact_files(snapshot)
+    assert backend.preflight_model() == "kanaria-onnx"
+    runtime.from_transducer.assert_called_once()
+    download.assert_not_called()
 
 
 def test_kanaria_download_and_cache_require_pinned_files(snapshot) -> None:

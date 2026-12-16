@@ -156,8 +156,11 @@ Use `pflow config language` or `pflow init` to select `en`, `ja`, `zh`, or a cus
 
 The optional [Kanaria v1.0](https://huggingface.co/Parakeet-Inc/kanaria) preset runs on
 the CPU and returns a transcript when you finish recording. It supports Japanese
-utterances up to 60 seconds. Install the runtime in the Python environment that runs
-`pflow`. The packaged macOS app does not bundle this runtime.
+utterances up to 60 seconds. In a local Apple Silicon build with Kanaria bundled,
+choose Kanaria and Japanese in Settings and use the model card's Download button.
+Cohere Transcribe 2.0 Nano is the packaged app default on Apple Silicon.
+
+For the Python CLI, install the runtime in the environment that runs `pflow`.
 
 ```bash
 uv pip install --only-binary :all: 'sherpa-onnx==2.0.3'
@@ -165,8 +168,8 @@ pflow config language  # Choose ja
 pflow list model       # Choose kanaria:Parakeet-Inc/kanaria
 ```
 
-The first run downloads the four INT8 preset files (about 287 MB). Subsequent runs
-can load them from the Hugging Face cache and transcribe offline.
+The first CLI run downloads the four INT8 preset files (about 287 MB). The app and
+CLI share the Hugging Face cache and can transcribe offline after setup.
 
 ## Optional AI text correction
 

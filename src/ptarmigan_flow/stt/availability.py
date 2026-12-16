@@ -52,8 +52,6 @@ def is_backend_available(backend: str) -> bool:
     normalized = backend.strip().lower()
     if normalized == "vllm":
         return True
-    if normalized == "kanaria" and getattr(sys, "frozen", False):
-        return False
     variants = _BACKEND_VARIANTS.get(normalized)
     if variants is None:
         return False
@@ -62,6 +60,10 @@ def is_backend_available(backend: str) -> bool:
             if importlib.util.find_spec(module_name) is None:
                 continue
             if all(importlib.util.find_spec(name) is not None for name in dependency_modules):
+                if normalized == "kanaria" and getattr(sys, "frozen", False):
+                    from ptarmigan_flow.stt.kanaria import load_kanaria_recognizer
+
+                    load_kanaria_recognizer()
                 return True
         except Exception:
             return False

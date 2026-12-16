@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+import platform
 import re
 import shutil
+import sys
 import tomllib
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -14,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ptarmigan_flow.stt.model_families import validate_stt_language
+from ptarmigan_flow.stt.model_families import COHERE_NANO_MODEL_TOKEN, validate_stt_language
 
 LOGGER = logging.getLogger(__name__)
 
@@ -505,6 +507,10 @@ def write_config(path: Path, config: AppConfig) -> None:
 def ensure_config_exists(path: Path) -> None:
     """Ensure config file exists at the path."""
     if path.exists():
+        return
+
+    if getattr(sys, "frozen", False) and sys.platform == "darwin" and platform.machine() == "arm64":
+        write_config(path, AppConfig(stt=SttConfig(model=COHERE_NANO_MODEL_TOKEN)))
         return
 
     bundled = Path(__file__).resolve().parents[2] / "config.example.toml"

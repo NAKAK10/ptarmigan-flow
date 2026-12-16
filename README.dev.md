@@ -149,6 +149,24 @@ open dist/PtarmiganFlow.app
 
 The spec at `packaging/macos/PtarmiganFlow.spec` collects native assets (Metal shaders, dylibs, tokenizer data) for `mlx`, `mlx_whisper`, `mlx_audio`, `voxmlx`, `moonshine_voice`, and `mistral_common` via `collect_all()`.
 
+To include Kanaria in a local arm64 app build, use a native arm64 Python 3.11
+environment. The wheel hashes cover the Sherpa-ONNX Python extension and its
+matching native libraries.
+
+```bash
+uv sync --extra dev
+uv pip install --only-binary :all: --require-hashes \
+  -r packaging/macos/requirements-kanaria-arm64.txt
+PTARMIGAN_BUNDLE_KANARIA=1 PYINSTALLER_TARGET_ARCH=arm64 \
+  .venv/bin/python -m PyInstaller --clean --noconfirm \
+  --distpath dist/kanaria-arm64 --workpath build/kanaria-arm64 \
+  packaging/macos/PtarmiganFlow.spec
+```
+
+The app is at `dist/kanaria-arm64/PtarmiganFlow.app`. Kanaria downloads its pinned
+model files when you press Download in Settings. An existing complete snapshot
+in the Hugging Face cache can be used immediately.
+
 This local build is **ad-hoc signed**, so its `cdhash` changes on every rebuild and macOS stops
 honoring previously-granted Accessibility / Input Monitoring permissions (System Settings keeps
 showing "ON" but `AXIsProcessTrusted()` returns `False`, so onboarding correctly refuses to

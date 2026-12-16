@@ -126,6 +126,9 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "The configured model {model} is not available in this app build. "
             "Choose a model in Settings."
         ),
+        "selected_model_download_required_message": (
+            "Download the selected model in Settings to start dictation."
+        ),
         "open_config_advanced_button": "Open Config File (Advanced)",
         "open_setup_menu": "Open Setup…",
         "open_system_settings_button": "Open System Settings",
@@ -441,6 +444,9 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "このアプリ版では設定中のモデル {model} は利用できません。"
             "設定からモデルを選択してください。"
         ),
+        "selected_model_download_required_message": (
+            "音声入力を始めるには、設定で選択したモデルをダウンロードしてください。"
+        ),
         "open_config_advanced_button": "設定ファイルを開く(上級者向け)",
         "open_setup_menu": "セットアップを開く…",
         "open_system_settings_button": "システム設定を開く",
@@ -725,6 +731,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "model_unavailable_message": (
             "此应用版本无法使用当前设置的模型 {model}。请在设置中选择模型。"
         ),
+        "selected_model_download_required_message": "请先在设置中下载所选模型，再开始语音输入。",
         "open_config_advanced_button": "打开配置文件(高级)",
         "open_setup_menu": "打开初始设置…",
         "open_system_settings_button": "打开系统设置",

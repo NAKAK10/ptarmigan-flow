@@ -1,0 +1,5 @@
+# Official CPython 3.11 macOS arm64 wheels from the k2-fsa PyPI distributions.
+# https://pypi.org/project/sherpa-onnx/2.0.3/#files
+# https://pypi.org/project/sherpa-onnx-core/2.0.3/#files
+sherpa-onnx==2.0.3 --hash=sha256:c6cdfce22f61090fa756c0ff21aa58df3ba556bbd6078efb08b665768f19caa4
+sherpa-onnx-core==2.0.3 --hash=sha256:ca19ab0ae8c78b9a0a987ebd1aa69b73e3b7490733646e831db46260dab85316

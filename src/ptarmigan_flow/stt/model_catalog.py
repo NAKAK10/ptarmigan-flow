@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_TOKEN
 from ptarmigan_flow.stt.model_families import (
     COHERE_MLX_MODEL_ID,
-    COHERE_NANO_MLX_MODEL_ID,
+    COHERE_NANO_MODEL_TOKEN,
     GRANITE_HF_MODEL_ID,
     HAAS_HF_MODEL_ID,
     VOXTRAL_HF_MODEL_ID,
@@ -88,7 +88,7 @@ def verified_model_entries() -> list[CatalogEntry]:
             source="preset",
         ),
         CatalogEntry(
-            token=f"cohere:{COHERE_NANO_MLX_MODEL_ID}",
+            token=COHERE_NANO_MODEL_TOKEN,
             backend="cohere",
             label="Cohere Transcribe 2.0 Nano (MLX 8-bit)",
             description=(
@@ -114,7 +114,10 @@ def verified_model_entries() -> list[CatalogEntry]:
             token=KANARIA_MODEL_TOKEN,
             backend="kanaria",
             label="Kanaria v1.0 (INT8)",
-            description="Japanese utterance transcription on CPU. Requires sherpa-onnx.",
+            description=(
+                "Japanese only; choose Japanese in Language. "
+                "Downloads about 287 MB and runs on CPU."
+            ),
             verified=True,
             source="preset",
         ),

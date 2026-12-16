@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import platform
 import sys
 import threading
 import time
@@ -31,6 +32,25 @@ _MAX_UTTERANCE_SECONDS = 60
 _MIN_UTTERANCE_SECONDS = 0.09
 
 
+def load_kanaria_recognizer() -> type[OfflineRecognizer]:
+    frozen = getattr(sys, "frozen", False)
+    if frozen and (sys.platform != "darwin" or platform.machine() != "arm64"):
+        raise RuntimeError("Packaged Kanaria requires an Apple Silicon build.")
+    try:
+        from sherpa_onnx import OfflineRecognizer
+
+        if not callable(getattr(OfflineRecognizer, "from_transducer", None)):
+            raise ImportError("OfflineRecognizer.from_transducer is unavailable")
+    except (ImportError, OSError) as exc:
+        if frozen:
+            raise RuntimeError("Kanaria requires a working bundled sherpa-onnx runtime.") from exc
+        raise RuntimeError(
+            "Kanaria requires a working sherpa-onnx runtime. Install sherpa-onnx==2.0.3 "
+            "in the Python environment running pflow."
+        ) from exc
+    return OfflineRecognizer
+
+
 class KanariaSTTBackend(SpeechToTextBackend):
     """Keep a CPU recognizer loaded and decode each utterance in a fresh stream."""
 
@@ -52,25 +72,19 @@ class KanariaSTTBackend(SpeechToTextBackend):
         with self._lock:
             if self._recognizer is not None:
                 return _BACKEND
-            if getattr(sys, "frozen", False):
-                raise RuntimeError("Kanaria requires a Python CLI installation with sherpa-onnx")
-            try:
-                from sherpa_onnx import OfflineRecognizer
-            except (ImportError, OSError) as exc:
-                raise RuntimeError(
-                    "Kanaria requires a working sherpa-onnx runtime. Install sherpa-onnx==2.0.3 "
-                    "in the Python environment running pflow."
-                ) from exc
+            recognizer_type = load_kanaria_recognizer()
 
             snapshot = kanaria_cached_snapshot()
             if snapshot is None:
+                if getattr(sys, "frozen", False):
+                    raise RuntimeError("Download Kanaria in Settings before starting dictation.")
                 download_model(KANARIA_MODEL_TOKEN, progress_callback=lambda *_: None)
                 snapshot = kanaria_cached_snapshot()
                 if snapshot is None:
                     raise RuntimeError("Kanaria v1.0 files are missing from the Hugging Face cache")
 
             model_paths = {key: str(snapshot / filename) for key, filename in KANARIA_FILES.items()}
-            self._recognizer = OfflineRecognizer.from_transducer(
+            self._recognizer = recognizer_type.from_transducer(
                 **model_paths,
                 provider="cpu",
                 num_threads=4,
