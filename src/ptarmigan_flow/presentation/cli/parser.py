@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     config_parser = subparsers.add_parser(
         "config",
         parents=[config_parent],
-        help="Interactively edit config by section",
+        help="Edit config by section",
     )
     config_parser.set_defaults(func=commands.cmd_config, config_target=None)
     config_subparsers = config_parser.add_subparsers(dest="config_target")
@@ -43,6 +43,13 @@ def build_parser() -> argparse.ArgumentParser:
             help=section_help,
         )
         section_parser.set_defaults(func=commands.cmd_config, config_target=section_name)
+        if section_name == "audio":
+            section_parser.add_argument(
+                "--recording-start-sound-volume",
+                type=float,
+                metavar="VOLUME",
+                help="Set the recording start sound volume (0.0–1.0) without prompting",
+            )
 
     list_parser = subparsers.add_parser(
         "list",

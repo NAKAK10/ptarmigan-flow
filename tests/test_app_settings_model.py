@@ -39,6 +39,8 @@ def test_load_reads_editable_fields_from_existing_config(tmp_path: Path) -> None
     assert model.language == "ja"
     assert model.hotkey == "right_cmd"
     assert model.output_mode == "direct_typing"
+    assert model.recording_start_sound is False
+    assert model.recording_start_sound_volume == 0.4
 
 
 def test_validate_accepts_available_models_and_supported_choices(monkeypatch) -> None:
@@ -68,9 +70,16 @@ def test_validate_reports_invalid_fields(monkeypatch) -> None:
         language="de",
         hotkey="space",
         output_mode="file",
+        recording_start_sound_volume=float("nan"),
     )
 
-    assert model.validate() == ["model", "language", "hotkey", "output_mode"]
+    assert model.validate() == [
+        "model",
+        "language",
+        "hotkey",
+        "output_mode",
+        "recording_start_sound_volume",
+    ]
 
 
 def test_save_updates_only_editable_fields_and_round_trips(tmp_path: Path, monkeypatch) -> None:
@@ -86,6 +95,8 @@ def test_save_updates_only_editable_fields_and_round_trips(tmp_path: Path, monke
         language="en",
         hotkey="left_alt",
         output_mode="clipboard_paste",
+        recording_start_sound=True,
+        recording_start_sound_volume=0.7,
     )
 
     model.save(config_path)
@@ -96,3 +107,6 @@ def test_save_updates_only_editable_fields_and_round_trips(tmp_path: Path, monke
     assert loaded.hotkey.key == "left_alt"
     assert loaded.output.mode.value == "clipboard_paste"
     assert loaded.audio.max_record_seconds == original.audio.max_record_seconds
+    reloaded = AppSettingsModel.load(config_path)
+    assert reloaded.recording_start_sound is True
+    assert reloaded.recording_start_sound_volume == 0.7

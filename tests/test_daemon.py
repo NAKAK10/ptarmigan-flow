@@ -382,6 +382,59 @@ def test_hotkey_down_shows_recording_indicator(monkeypatch) -> None:
     assert daemon.activity_indicator.show_recording_calls == 1
 
 
+@pytest.mark.parametrize(
+    ("enabled", "platform", "start_fails", "volume", "should_play"),
+    [
+        (False, "darwin", False, 0.65, False),
+        (True, "linux", False, 0.65, False),
+        (True, "darwin", True, 0.65, False),
+        (True, "darwin", False, 0.0, False),
+        (True, "darwin", False, 0.65, True),
+    ],
+)
+def test_start_sound_only_plays_when_enabled_and_recording_starts(
+    monkeypatch, enabled, platform, start_fails, volume, should_play
+) -> None:
+    config = AppConfig()
+    config.audio.recording_start_sound = enabled
+    config.audio.recording_start_sound_volume = volume
+    daemon = _build_daemon(monkeypatch, config=config)
+    scheduled = []
+    commands = []
+
+    def fake_thread(*, target, args, name, daemon):
+        assert name == "recording-start-sound"
+        assert daemon is True
+        return SimpleNamespace(start=lambda: scheduled.append((target, args)))
+
+    def fake_run(command, **kwargs):
+        assert daemon.recorder.is_recording
+        assert kwargs["timeout"] == 2.0
+        commands.append(command)
+
+    monkeypatch.setattr(daemon_module, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(daemon_module.threading, "Thread", fake_thread)
+    monkeypatch.setattr(daemon_module.subprocess, "run", fake_run)
+
+    def fail_to_start() -> None:
+        raise audio_recorder_module.AudioInputUnavailableError("unavailable")
+
+    if start_fails:
+        daemon.recorder.start = fail_to_start
+
+    daemon._on_hotkey_down()
+    daemon._on_hotkey_down()
+
+    assert commands == []
+    assert len(scheduled) == int(should_play)
+    for target, args in scheduled:
+        target(*args)
+    if should_play:
+        assert commands == [["/usr/bin/afplay", "-v", "0.65", "/System/Library/Sounds/Tink.aiff"]]
+    else:
+        assert commands == []
+
+
 def test_hotkey_down_reports_wedged_audio_input_once(monkeypatch, caplog) -> None:
     calls: list[str] = []
     daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=lambda: calls.append("wedged"))

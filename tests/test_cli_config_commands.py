@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 
+import pytest
+
 import ptarmigan_flow.presentation.cli.commands as commands
 from ptarmigan_flow.config import VLLMStartupPreset, load_config, write_config
 from ptarmigan_flow.presentation.cli.parser import build_parser
@@ -25,18 +27,24 @@ def test_build_parser_registers_config_command_and_sections() -> None:
     assert section_args.config == "/tmp/custom.toml"
 
 
-def test_cmd_config_audio_updates_section(tmp_path, monkeypatch) -> None:
+def test_cmd_config_audio_updates_section(tmp_path, monkeypatch, capsys) -> None:
     cfg_path = tmp_path / "config.toml"
 
     monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
     _install_input_sequence(
         monkeypatch,
-        ["22050", "2", "", "60", "", "", "", "0.5", "-", "2"],
+        ["22050", "2", "", "60", "", "", "", "0.5", "-", "2", "on"]
+        + ["loud", "nan", "inf", "-inf", "-0.1", "1.1", "0.65"],
     )
 
     result = commands.cmd_config(argparse.Namespace(config=str(cfg_path), config_target="audio"))
 
     assert result == 0
+    output = capsys.readouterr().out
+    assert "Please enter a number." in output
+    assert output.count("Please enter a finite number.") == 3
+    assert "Please enter a value >= 0.0." in output
+    assert "Please enter a value <= 1.0." in output
     loaded = load_config(cfg_path)
     assert loaded.audio.sample_rate == 22050
     assert loaded.audio.channels == 2
@@ -44,6 +52,49 @@ def test_cmd_config_audio_updates_section(tmp_path, monkeypatch) -> None:
     assert loaded.audio.trailing_silence_seconds == 0.5
     assert loaded.audio.input_device is None
     assert loaded.audio.input_device_policy.value == "system_default"
+    assert loaded.audio.recording_start_sound is True
+    assert loaded.audio.recording_start_sound_volume == 0.65
+
+    _install_input_sequence(monkeypatch, [""] * 10 + ["off", ""])
+    assert commands.cmd_config(argparse.Namespace(config=str(cfg_path), config_target="audio")) == 0
+    loaded = load_config(cfg_path)
+    assert loaded.audio.recording_start_sound is False
+    assert loaded.audio.recording_start_sound_volume == 0.65
+
+
+@pytest.mark.parametrize("value", ["0", "0.65", "1"])
+def test_config_audio_volume_flag_only_updates_volume(tmp_path, monkeypatch, value) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text("[audio]\nrecording_start_sound = true\nchannels = 2\n", encoding="utf-8")
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: False)
+    expected = load_config(cfg_path)
+    expected.audio.recording_start_sound_volume = float(value)
+    args = build_parser().parse_args(
+        ["config", "audio", "--config", str(cfg_path), "--recording-start-sound-volume", value]
+    )
+
+    assert args.func(args) == 0
+    assert load_config(cfg_path) == expected
+
+
+@pytest.mark.parametrize("value", ["loud", "nan", "inf", "-inf", "-0.1", "1.1"])
+def test_config_audio_volume_flag_rejects_invalid_input_without_writing(
+    tmp_path, monkeypatch, value
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    original = "[audio]\nrecording_start_sound_volume = 0.65\n"
+    cfg_path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: False)
+    argv = ["config", "audio", "--config", str(cfg_path), f"--recording-start-sound-volume={value}"]
+
+    if value == "loud":
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args(argv)
+        assert exc.value.code == 2
+    else:
+        args = build_parser().parse_args(argv)
+        assert args.func(args) == 2
+    assert cfg_path.read_text(encoding="utf-8") == original
 
 
 def test_cmd_config_stt_always_prompts_vllm_preset_for_non_vllm_model(

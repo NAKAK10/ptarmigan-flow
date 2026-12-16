@@ -101,6 +101,11 @@ If missing, it is auto-created on first run.
 Key settings:
 - `hotkey.key`: recording trigger key.
 - `audio.input_device`: explicit input device (name or index). `null`/unset means system default.
+- `audio.recording_start_sound`: play a short sound when recording starts on macOS (default `false`).
+- `audio.recording_start_sound_volume`: recording start sound volume from `0.0` (silent) to `1.0` (maximum),
+  default `0.4`. The macOS app displays 0–100%. Use `pflow config audio` for interactive changes or
+  `pflow config audio --recording-start-sound-volume 0.65` for a non-interactive update. Restart voice input
+  after changing either setting.
 - `audio.trailing_silence_seconds`: silence appended before transcription (default `1.0`, clamped to `0.0..1.0`).
 - `output.mode`: `direct_typing` (clipboard non-destructive) or `clipboard_paste`.
 - `text.dictionary_path`: optional correction dictionary path.

@@ -36,6 +36,11 @@ ptarmigan-flow run
 ```
 `pflow` は短縮エイリアスなので、`pflow doctor` / `pflow run` も同じように使えます。
 
+録音開始音は既定でオフです。macOS の **設定 → 録音開始音** でオンにでき、**録音開始音の音量** で
+0〜100%（既定 40%）に調整できます。`pflow config audio` で両方を対話的に設定できます。
+`pflow config audio --recording-start-sound-volume 0.65` を実行すると音量を 65% に設定できます。
+変更後は音声入力を再起動してください。
+
 録音中に音楽再生の音質が落ちる場合（Bluetoothヘッドセット利用時など）は、
 `audio.input_device` を未設定のまま `audio.input_device_policy = "playback_friendly"` を使ってください。
 

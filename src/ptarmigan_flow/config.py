@@ -12,9 +12,9 @@ import sys
 import tomllib
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
 from ptarmigan_flow.stt.model_families import COHERE_NANO_MODEL_TOKEN, validate_stt_language
 
@@ -97,6 +97,13 @@ class HotkeyConfig(BaseModel):
     key: str = "right_cmd"
 
 
+def validate_recording_start_sound_volume(value: object) -> float:
+    """Return the numeric playback volume on the 0.0–1.0 scale."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:
+        raise ValueError("audio.recording_start_sound_volume must be a number between 0.0 and 1.0")
+    return float(value)
+
+
 class AudioConfig(BaseModel):
     """Audio capture configuration."""
 
@@ -110,6 +117,10 @@ class AudioConfig(BaseModel):
     trailing_silence_seconds: float = 1.0
     input_device: int | str | None = None
     input_device_policy: InputDevicePolicy = InputDevicePolicy.PLAYBACK_FRIENDLY
+    recording_start_sound: bool = False
+    recording_start_sound_volume: Annotated[
+        float, BeforeValidator(validate_recording_start_sound_volume)
+    ] = 0.4
 
 
 class ModelConfig(BaseModel):
@@ -371,6 +382,8 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f"trailing_silence_seconds = {audio_cfg['trailing_silence_seconds']}\n"
             f"{input_device_line}\n"
             f'input_device_policy = "{audio_cfg["input_device_policy"]}"\n'
+            f"recording_start_sound = {str(audio_cfg['recording_start_sound']).lower()}\n"
+            f"recording_start_sound_volume = {audio_cfg['recording_start_sound_volume']}\n"
             "\n"
             "[stt]\n"
             f'model = "{stt_cfg["model"]}"\n'

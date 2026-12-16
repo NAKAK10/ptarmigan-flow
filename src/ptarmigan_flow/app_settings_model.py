@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ptarmigan_flow.config import OutputMode, ensure_config_exists, load_config, write_config
+from ptarmigan_flow.config import (
+    OutputMode,
+    ensure_config_exists,
+    load_config,
+    validate_recording_start_sound_volume,
+    write_config,
+)
 from ptarmigan_flow.stt.availability import available_model_entries
 from ptarmigan_flow.stt.model_families import validate_stt_language
 
@@ -49,6 +55,8 @@ class AppSettingsModel:
     language: str
     hotkey: str
     output_mode: str
+    recording_start_sound: bool | None = None
+    recording_start_sound_volume: float | None = None
 
     @classmethod
     def load(cls, config_path: Path) -> AppSettingsModel:
@@ -60,6 +68,8 @@ class AppSettingsModel:
             language=str(config.language),
             hotkey=str(config.hotkey.key),
             output_mode=_value(config.output.mode),
+            recording_start_sound=config.audio.recording_start_sound,
+            recording_start_sound_volume=config.audio.recording_start_sound_volume,
         )
 
     def validate(self) -> list[str]:
@@ -74,6 +84,11 @@ class AppSettingsModel:
             errors.append("hotkey")
         if self.output_mode not in SUPPORTED_OUTPUT_MODES:
             errors.append("output_mode")
+        if self.recording_start_sound_volume is not None:
+            try:
+                validate_recording_start_sound_volume(self.recording_start_sound_volume)
+            except ValueError:
+                errors.append("recording_start_sound_volume")
         return errors
 
     def save(self, config_path: Path) -> None:
@@ -90,4 +105,8 @@ class AppSettingsModel:
         config.language = self.language
         config.hotkey.key = self.hotkey
         config.output.mode = OutputMode(self.output_mode)
+        if self.recording_start_sound is not None:
+            config.audio.recording_start_sound = self.recording_start_sound
+        if self.recording_start_sound_volume is not None:
+            config.audio.recording_start_sound_volume = self.recording_start_sound_volume
         write_config(config_path, config)

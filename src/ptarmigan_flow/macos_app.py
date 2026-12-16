@@ -324,12 +324,9 @@ def _run_appkit_app() -> int:
             self._memory_last_sample_at: float | None = None
             self._memory_terminated = False
             self.permission_timer = None
-            self._permission_check_generation = 0
             self._permission_check_in_progress = False
-            self._permission_check_thread: threading.Thread | None = None
-            self._last_permission_report: PermissionReport | None = None
-            # Latest report known to the main thread; drives the "setup required" menu.
             self._setup_permission_report: PermissionReport | None = None
+            self._pending_permission_start: tuple[str, str | None] | None = None
             self._model_download_process: subprocess.Popen[str] | None = None
             self._model_download_success_message_key = "voice_input_started_message"
             self._model_download_thread: threading.Thread | None = None
@@ -373,7 +370,8 @@ def _run_appkit_app() -> int:
             self.bridge = WebBridgeDispatcher(
                 deps=BridgeDependencies(
                     config_path=default_config_path,
-                    check_permissions=check_all_permissions,
+                    check_permissions=self._permission_snapshot,
+                    refresh_permissions=self._start_permission_check,
                     available_model_entries=availability.available_model_entries,
                     is_model_downloaded=model_download.is_model_downloaded,
                     resolve_dictionary_path=self._dictionary_path,
@@ -405,15 +403,15 @@ def _run_appkit_app() -> int:
             self._start_daemon_status_timer()
             self._start_memory_sample()
             self.onboarding_flow.start(
-                report=check_all_permissions(),
                 language_already_selected=onboarding_flow_module.language_was_selected(),
                 hotkey_already_confirmed=onboarding_flow_module.hotkey_was_confirmed(),
             )
             self.bridge.set_onboarding_flow(self.onboarding_flow)
             self.web_ui = WebUIController.alloc().initWithBridge_title_(self.bridge, APP_NAME)
-            self._show_onboarding_window_if_needed()
-            self._refresh_onboarding_permissions()
-            self._start_permission_check()
+            if self.onboarding_flow.current_step in self._permission_step_config:
+                self._start_permission_check()
+            else:
+                self._show_onboarding_window_if_needed()
             self._schedule_startup_update_check()
 
         def applicationWillTerminate_(self, _notification):  # noqa: N802
@@ -683,13 +681,11 @@ def _run_appkit_app() -> int:
             else:
                 self.web_ui.show(route="onboarding")
             NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+            self._start_permission_check()
 
         @objc.python_method
         def _state_payload(self, *, refresh_login: bool = False) -> dict[str, Any]:
-            payload = self.bridge.handle_action(
-                "getState",
-                {"cached_login": not refresh_login},
-            )
+            payload = self.bridge.get_state(use_cached_login=not refresh_login)
             if self._daemon_error_message:
                 payload["daemon_error_message"] = self._daemon_error_message
             return payload
@@ -846,15 +842,16 @@ def _run_appkit_app() -> int:
 
         @objc.python_method
         def _stop_permission_timer(self) -> None:
-            self._permission_check_generation += 1
             if self.permission_timer is not None:
                 self.permission_timer.invalidate()
                 self.permission_timer = None
 
         @objc.python_method
-        def _restart_permission_timer(self) -> None:
-            self._stop_permission_timer()
+        def _sync_permission_timer(self) -> None:
             if self.onboarding_flow.current_step not in self._permission_step_config:
+                self._stop_permission_timer()
+                return
+            if self.permission_timer is not None:
                 return
             schedule_timer = (
                 NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_
@@ -863,28 +860,33 @@ def _run_appkit_app() -> int:
 
         @objc.python_method
         def _start_permission_check(self) -> None:
-            if self.onboarding_flow.current_step not in self._permission_step_config:
+            if self._memory_terminated or self._permission_check_in_progress:
                 return
-            if self._permission_check_in_progress:
-                return
+            if self.onboarding_flow.current_step in ("language", "hotkey"):
+                if self._pending_permission_start is None:
+                    return
+            self._sync_permission_timer()
             self._permission_check_in_progress = True
-            generation = self._permission_check_generation
             thread = threading.Thread(
                 target=self._check_permissions_in_background,
-                args=(generation,),
                 daemon=True,
             )
-            self._permission_check_thread = thread
             try:
                 thread.start()
             except RuntimeError:
                 self._permission_check_in_progress = False
 
         @objc.python_method
+        def _permission_snapshot(self) -> PermissionReport:
+            return self._setup_permission_report or PermissionReport(
+                microphone=False, accessibility=False, input_monitoring=False
+            )
+
+        @objc.python_method
         def _combined_permission_report(self) -> PermissionReport:
             report = check_all_permissions_subprocess()
             if report is None:
-                report = check_all_permissions()
+                return check_all_permissions()
             return _combine_permission_reports(
                 report,
                 accessibility_in_process=check_accessibility_permission(),
@@ -892,13 +894,12 @@ def _run_appkit_app() -> int:
             )
 
         @objc.python_method
-        def _check_permissions_in_background(self, generation: int) -> None:
-            report = self._combined_permission_report()
-            payload = {"generation": generation, "report": report}
+        def _check_permissions_in_background(self) -> None:
             try:
+                report = self._combined_permission_report()
                 self.performSelectorOnMainThread_withObject_waitUntilDone_(
                     "applyPermissionCheckResult:",
-                    payload,
+                    {"report": report},
                     False,
                 )
             except Exception:
@@ -906,43 +907,41 @@ def _run_appkit_app() -> int:
 
         def applyPermissionCheckResult_(self, payload):  # noqa: N802
             self._permission_check_in_progress = False
-            try:
-                generation = int(payload["generation"])
-                report = payload["report"]
-            except Exception:
-                return
-            if generation != self._permission_check_generation:
-                return
-            if self.onboarding_flow.current_step not in self._permission_step_config:
-                return
-            if not isinstance(report, PermissionReport):
-                return
-            self._last_permission_report = report
-            self._refresh_onboarding_permissions(report)
+            if not self._memory_terminated:
+                self._refresh_onboarding_permissions(payload["report"])
 
         @objc.python_method
-        def _refresh_onboarding_permissions(
-            self,
-            report: PermissionReport | None = None,
-        ) -> PermissionReport:
-            if report is None:
-                report = check_all_permissions()
+        def _refresh_onboarding_permissions(self, report: PermissionReport) -> None:
+            previous_report = self._setup_permission_report
             self._setup_permission_report = report
+            pending_start = self._pending_permission_start
+            self._pending_permission_start = None
             before_step = self.onboarding_flow.current_step
+            self.onboarding_flow.rewind_to_missing_permission(report)
             self.onboarding_flow.refresh(report)
             after_step = self.onboarding_flow.current_step
-            if after_step != before_step:
+            self._sync_permission_timer()
+            if after_step in self._permission_step_config and (
+                previous_report is None
+                or (before_step in self._permission_step_config and after_step != before_step)
+            ):
                 self._show_onboarding_window_if_needed()
-            self._push_event("permissionsChanged", self._state_payload())
-            self._restart_permission_timer()
-            self._update_status_menu()
-            if report.all_granted:
-                if self.onboarding_flow.is_complete:
-                    self._start_daemon_if_ready(
-                        report,
-                        success_message_key="all_permissions_granted_started_message",
-                    )
-            return report
+            if report != previous_report or after_step != before_step:
+                self._push_event("permissionsChanged", self._state_payload())
+                self._update_status_menu()
+            success_message_key = None
+            if pending_start is not None:
+                message_key, expected_model = pending_start
+                if expected_model is None or expected_model == self._configured_model_token():
+                    success_message_key = message_key
+            if (
+                success_message_key is None
+                and self.onboarding_flow.is_complete
+                and before_step != "done"
+            ):
+                success_message_key = "all_permissions_granted_started_message"
+            if success_message_key is not None:
+                self._start_daemon_if_ready(report, success_message_key=success_message_key)
 
         @objc.python_method
         def _terminate_model_download_process(self) -> None:
@@ -1161,9 +1160,10 @@ def _run_appkit_app() -> int:
                     self._dictation_requested
                     and recover
                     and self._speech_cpp_status.get("status") == "available"
-                    and (self._configured_model_token() or "").startswith("haas:")
                 ):
-                    self._start_daemon_if_ready()
+                    model_token = self._configured_model_token()
+                    if model_token and model_token.startswith("haas:"):
+                        self._start_daemon_if_ready(expected_model=model_token)
 
         @objc.python_method
         def _cancel_speech_cpp_work(self) -> None:
@@ -1296,7 +1296,9 @@ def _run_appkit_app() -> int:
                 )
                 downloaded_model = str(payload.get("model", ""))
                 if downloaded_model == self._configured_model_token():
-                    self._start_daemon_if_ready(success_message_key=success_key)
+                    self._start_daemon_if_ready(
+                        success_message_key=success_key, expected_model=downloaded_model
+                    )
                 else:
                     self._push_daemon_state()
                 return
@@ -1310,12 +1312,14 @@ def _run_appkit_app() -> int:
             report: PermissionReport | None = None,
             *,
             success_message_key: str = "voice_input_started_message",
+            expected_model: str | None = None,
         ) -> str | None:
             if not self._dictation_requested or self._speech_cpp_terminated:
                 return None
             if report is None:
-                report = self._last_permission_report or self._combined_permission_report()
-            self._setup_permission_report = report
+                self._pending_permission_start = (success_message_key, expected_model)
+                self._start_permission_check()
+                return None
             if not report.all_granted:
                 message = self._missing_permissions_message(report)
                 self._push_daemon_error(message)
@@ -1424,6 +1428,7 @@ def _run_appkit_app() -> int:
         def _request_dictation_stop(self) -> None:
             self._dictation_request_generation += 1
             self._dictation_requested = False
+            self._pending_permission_start = None
             self._speech_cpp_start_when_ready = False
             self._stop_daemon()
 
@@ -2045,6 +2050,7 @@ def _run_appkit_app() -> int:
 
         def showSettings_(self, _sender):  # noqa: N802
             self._set_route("settings")
+            self._push_event("daemonState", self._state_payload())
 
         def showDictionaryEditor_(self, _sender):  # noqa: N802
             self._set_route("dictionary")

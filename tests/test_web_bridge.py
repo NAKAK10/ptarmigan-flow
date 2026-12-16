@@ -147,6 +147,8 @@ def test_get_state_returns_web_ui_snapshot_with_localized_strings_and_download_s
     assert state["settings"]["language"] == "ja"
     assert state["settings"]["hotkey"] == "left_cmd"
     assert state["settings"]["output_mode"] == "clipboard_paste"
+    assert state["settings"]["recording_start_sound"] is False
+    assert state["settings"]["recording_start_sound_volume"] == 0.4
     assert state["settings"]["llm_correction"] == {
         "mode": "always",
         "provider": "ollama",
@@ -393,6 +395,8 @@ def test_save_settings_updates_core_fields_and_llm_correction(tmp_path: Path) ->
             "language": "en",
             "hotkey": "right_shift",
             "output_mode": "direct_typing",
+            "recording_start_sound": True,
+            "recording_start_sound_volume": 0.65,
             "llm_correction": {
                 "mode": "ask",
                 "provider": "lmstudio",
@@ -408,10 +412,61 @@ def test_save_settings_updates_core_fields_and_llm_correction(tmp_path: Path) ->
     assert config.language == "en"
     assert config.hotkey.key == "right_shift"
     assert config.output.mode == OutputMode.DIRECT_TYPING
+    assert config.audio.recording_start_sound is True
+    assert config.audio.recording_start_sound_volume == 0.65
     assert config.text.llm_correction.mode == LLMCorrectionMode.ASK
     assert config.text.llm_correction.provider == "lmstudio"
     assert config.text.llm_correction.model == "qwen3"
     assert config.text.llm_correction.base_url == "http://localhost:1234"
+
+    payload = dispatcher.handle_action("getState", {})["settings"]
+    assert payload.pop("recording_start_sound") is True
+    assert payload.pop("recording_start_sound_volume") == 0.65
+    result = dispatcher.handle_action("saveSettings", payload)
+    assert result["settings"]["recording_start_sound"] is True
+    assert result["settings"]["recording_start_sound_volume"] == 0.65
+
+    payload["recording_start_sound"] = "false"
+    assert dispatcher.handle_action("saveSettings", payload) == {
+        "saved": False,
+        "errors": ["recording_start_sound"],
+    }
+    payload["recording_start_sound"] = False
+    assert dispatcher.handle_action("saveSettings", payload)["saved"] is True
+    assert load_config(config_path).audio.recording_start_sound is False
+    assert load_config(config_path).audio.recording_start_sound_volume == 0.65
+
+    for volume in (0, 1):
+        payload["recording_start_sound_volume"] = volume
+        result = dispatcher.handle_action("saveSettings", payload)
+        assert result["saved"] is True
+        assert result["settings"]["recording_start_sound_volume"] == volume
+        assert load_config(config_path).audio.recording_start_sound_volume == volume
+
+
+@pytest.mark.parametrize(
+    "volume", [-0.01, 1.01, "0.5", "loud", True, None, float("nan"), float("inf"), float("-inf")]
+)
+def test_save_settings_rejects_invalid_recording_start_sound_volume(
+    tmp_path: Path, volume: object
+) -> None:
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, model="moonshine:tiny")
+    dispatcher = WebBridgeDispatcher(
+        deps=BridgeDependencies(
+            config_path=lambda: config_path,
+            available_model_entries=lambda: [_entry("moonshine:tiny")],
+        ),
+    )
+    payload = dispatcher.handle_action("getState", {})["settings"]
+    original = config_path.read_bytes()
+    payload["recording_start_sound_volume"] = volume
+
+    assert dispatcher.handle_action("saveSettings", payload) == {
+        "saved": False,
+        "errors": ["recording_start_sound_volume"],
+    }
+    assert config_path.read_bytes() == original
 
 
 def test_agent_cli_settings_save_and_reload_preserves_http_fields(tmp_path: Path) -> None:

@@ -508,7 +508,8 @@ def test_macos_app_wires_web_bridge_to_existing_logic() -> None:
     assert "self.bridge = WebBridgeDispatcher" in source
     assert "BridgeDependencies(" in source
     assert "config_path=default_config_path" in source
-    assert "check_permissions=check_all_permissions" in source
+    assert "check_permissions=self._permission_snapshot" in source
+    assert "refresh_permissions=self._start_permission_check" in source
     assert "available_model_entries=availability.available_model_entries" in source
     assert "is_model_downloaded=model_download.is_model_downloaded" in source
     assert "resolve_dictionary_path=self._dictionary_path" in source
@@ -716,7 +717,7 @@ def test_macos_app_reconciles_async_daemon_failure_after_monitor_install(
     )
     controller.bridge = types.SimpleNamespace(
         _load_config=lambda: types.SimpleNamespace(hotkey=types.SimpleNamespace(key="right_shift")),
-        handle_action=lambda _action, _payload: {
+        get_state=lambda **_kwargs: {
             "language": "en",
             "daemon_running": controller.daemon_controller.is_running,
         },
@@ -786,7 +787,7 @@ def test_macos_app_surfaces_daemon_error_when_start_returns_not_running(
         push_event=lambda event, payload: pushed.append((event, payload))
     )
     controller.bridge = types.SimpleNamespace(
-        handle_action=lambda _action, _payload: {
+        get_state=lambda **_kwargs: {
             "language": "en",
             "daemon_running": False,
         }
@@ -827,7 +828,6 @@ def test_macos_app_starts_onboarding_from_persisted_language_state() -> None:
     assert "language_was_selected()" in source
     assert "hotkey_was_confirmed()" in source
     assert "self.onboarding_flow.start(" in source
-    assert "report=check_all_permissions()" in source
     assert "language_already_selected=onboarding_flow_module.language_was_selected()" in source
     assert "hotkey_already_confirmed=onboarding_flow_module.hotkey_was_confirmed()" in source
     assert "self.bridge.set_onboarding_flow(self.onboarding_flow)" in source
@@ -844,7 +844,7 @@ def test_macos_app_polls_permissions_through_subprocess_and_pushes_changes() -> 
     assert "check_input_monitoring_permission()" in source
     assert "_combine_permission_reports(" in source
     assert "if report is None:" in source
-    assert "report = check_all_permissions()" in source
+    assert "return check_all_permissions()" in source
     assert "threading.Thread(" in source
     assert "daemon=True" in source
     assert "performSelectorOnMainThread_withObject_waitUntilDone_" in source
@@ -862,10 +862,9 @@ def test_macos_app_permission_refresh_auto_advances_and_starts_daemon_when_ready
     assert "before_step = self.onboarding_flow.current_step" in refresh_method
     assert "self.onboarding_flow.refresh(report)" in refresh_method
     assert "after_step = self.onboarding_flow.current_step" in refresh_method
-    assert "if after_step != before_step:" in refresh_method
-    assert "if report.all_granted:" in refresh_method
+    assert "self.onboarding_flow.rewind_to_missing_permission(report)" in refresh_method
     assert "self._start_daemon_if_ready(" in refresh_method
-    assert 'success_message_key="all_permissions_granted_started_message"' in refresh_method
+    assert 'success_message_key = "all_permissions_granted_started_message"' in refresh_method
 
 
 def test_macos_app_downloads_model_with_jsonl_child_process_and_pushes_progress() -> None:
@@ -894,7 +893,7 @@ def test_macos_app_guards_daemon_start_by_permissions_backend_and_model_download
         maxsplit=1,
     )[0]
 
-    assert "self._last_permission_report or self._combined_permission_report()" in start_method
+    assert "self._start_permission_check()" in start_method
     assert "if not report.all_granted:" in start_method
     assert "if not self._configured_backend_is_available():" in start_method
     assert "model_token = self._configured_model_token()" in start_method
@@ -941,7 +940,11 @@ def test_macos_app_download_done_event_starts_daemon_only_for_configured_model(
         }
     )
 
-    assert start_daemon_calls == [{"success_message_key": "voice_input_started_message"}]
+    expected_start = {
+        "success_message_key": "voice_input_started_message",
+        "expected_model": "moonshine/base",
+    }
+    assert start_daemon_calls == [expected_start]
     assert push_daemon_state_calls == []
 
     controller.applyModelDownloadProgress_(
@@ -952,7 +955,7 @@ def test_macos_app_download_done_event_starts_daemon_only_for_configured_model(
         }
     )
 
-    assert start_daemon_calls == [{"success_message_key": "voice_input_started_message"}]
+    assert start_daemon_calls == [expected_start]
     assert push_daemon_state_calls == [None]
 
 
@@ -971,176 +974,122 @@ def test_macos_app_surfaces_missing_permission_message_when_daemon_start_is_bloc
     assert 'strings["input_monitoring_title"]' in source
 
 
-def test_macos_app_daemon_start_reuses_latest_combined_permission_report(monkeypatch) -> None:
-    captured: dict[str, object] = {}
-
-    class FakeNSObject:
-        @classmethod
-        def alloc(cls):
-            return cls.__new__(cls)
-
-        def init(self):
-            return self
-
-    class FakeApp:
-        def setApplicationIconImage_(self, _image) -> None:
-            pass
-
-        def setMainMenu_(self, menu) -> None:  # noqa: N802
-            captured["main_menu"] = menu
-
-        def setActivationPolicy_(self, _policy) -> None:
-            pass
-
-        def setDelegate_(self, delegate) -> None:
-            captured["delegate"] = delegate
-
-        def run(self) -> None:
-            pass
-
-        def terminate_(self, sender) -> None:
-            captured.setdefault("terminated", []).append(sender)
-
-        def activateIgnoringOtherApps_(self, _flag) -> None:  # noqa: N802
-            pass
-
-    fake_app = FakeApp()
-
-    class FakeNSApplication:
-        @staticmethod
-        def sharedApplication():
-            return fake_app
-
-    class FakeNSImage:
-        @classmethod
-        def alloc(cls):
-            return cls()
-
-        def initWithData_(self, _data):
-            return self
-
-        def setSize_(self, _size):  # noqa: N802
-            pass
-
-        def setTemplate_(self, _template):  # noqa: N802
-            pass
-
-    class FakeNSData:
-        @staticmethod
-        def dataWithBytes_length_(data, _length):
-            return data
-
-    class FakeNSEvent:
-        @staticmethod
-        def addGlobalMonitorForEventsMatchingMask_handler_(_mask, _handler):
-            return object()
-
-        @staticmethod
-        def addLocalMonitorForEventsMatchingMask_handler_(_mask, _handler):
-            return object()
-
-        @staticmethod
-        def removeMonitor_(_monitor) -> None:
-            return None
-
-    class FakeTimer:
-        def invalidate(self) -> None:
-            pass
-
-    class FakeNSTimer:
-        @staticmethod
-        def scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            _interval,
-            _target,
-            _selector,
-            _user_info,
-            _repeats,
-        ):
-            return FakeTimer()
-
-    class FakeInProcessDaemonController:
-        def __init__(self, _config_path, **_kwargs) -> None:
-            self.is_running = False
-            self.start_calls = 0
-
-        def start(self, **_kwargs) -> None:
-            self.start_calls += 1
-            self.is_running = True
-
-        def stop(self) -> None:
-            self.is_running = False
-
-    fake_objc = types.SimpleNamespace(
-        python_method=lambda method: method,
-        super=lambda cls, instance: super(cls, instance),
-    )
-    fake_appkit = types.SimpleNamespace(
-        NSAlert=object,
-        NSApplication=FakeNSApplication,
-        NSApplicationActivationPolicyAccessory=0,
-        NSControlStateValueOff=0,
-        NSControlStateValueOn=1,
-        NSEvent=FakeNSEvent,
-        NSEventMaskFlagsChanged=1,
-        NSImage=FakeNSImage,
-        NSImageLeft=2,
-        NSMenu=_FakeNSMenu,
-        NSMenuItem=_FakeNSMenuItem,
-        NSStatusBar=object,
-        NSVariableStatusItemLength=0,
-        NSWorkspace=object,
-    )
-    fake_foundation = types.SimpleNamespace(
-        NSURL=object,
-        NSData=FakeNSData,
-        NSObject=FakeNSObject,
-        NSTimer=FakeNSTimer,
-    )
-    fake_web_ui = types.SimpleNamespace(WebUIController=object)
-
-    monkeypatch.setitem(sys.modules, "objc", fake_objc)
-    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
-    monkeypatch.setitem(sys.modules, "Foundation", fake_foundation)
-    monkeypatch.setitem(sys.modules, "ptarmigan_flow.web_ui", fake_web_ui)
-    monkeypatch.setattr(
-        "ptarmigan_flow.logging_setup.configure_app_file_logging",
-        lambda _level: "/tmp/ptarmigan-flow-app.log",
-    )
-    monkeypatch.setattr(macos_app, "InProcessDaemonController", FakeInProcessDaemonController)
-    monkeypatch.setattr(
-        macos_app,
-        "check_all_permissions",
-        lambda: macos_app.PermissionReport(
-            microphone=True,
-            accessibility=False,
-            input_monitoring=True,
-        ),
-    )
-    monkeypatch.setattr(macos_app.model_download, "is_model_downloaded", lambda _token: True)
-
-    assert macos_app._run_appkit_app() == 0
+def test_permission_poll_and_web_state_agree_when_gui_input_monitoring_is_stale(
+    monkeypatch, tmp_path: Path
+) -> None:
+    captured = _capture_app_delegate(monkeypatch, _StoppedDaemonController)
     controller = captured["delegate"]
-    controller._last_permission_report = macos_app.PermissionReport(
-        microphone=True,
-        accessibility=True,
-        input_monitoring=True,
-    )
-    pushed_errors: list[str] = []
-    pushed_states: list[str] = []
-    controller._missing_permissions_message = lambda _report: "grant all permissions"
-    controller._push_daemon_error = lambda message: pushed_errors.append(message)
-    controller._push_daemon_state = lambda: pushed_states.append("daemonState")
+    bridge = controller.bridge
+    bridge.set_onboarding_flow(controller.onboarding_flow)
+    controller.onboarding_flow.choose_language("en")
+    deps = bridge.deps
+    deps.config_path = lambda: tmp_path / "config.toml"
+    deps.resolve_dictionary_path = lambda: tmp_path / "dictionary.toml"
+    deps.available_model_entries = list
+    deps.login_is_enabled = lambda: False
+    deps.speech_cpp_status = dict
+    deps.mark_hotkey_confirmed = lambda: None
+    deps.language_was_selected = deps.hotkey_was_confirmed = lambda: True
     controller._configured_backend_is_available = lambda: True
-    controller._configured_model_token = lambda: "moonshine/base"
-    # Keep the test independent of the user's real LLM correction mode.
+    controller._configured_model_token = lambda: "moonshine:tiny"
     controller._llm_enabled_override_for_start = lambda: None
+    monkeypatch.setattr(macos_app.model_download, "is_model_downloaded", lambda _token: True)
+    events = []
+    controller.web_ui = types.SimpleNamespace(
+        show=lambda **_kwargs: None,
+        push_event=lambda event, state: events.append((event, state)),
+    )
 
-    result = controller._start_daemon_if_ready()
+    gui_report = macos_app.PermissionReport(
+        microphone=True, accessibility=True, input_monitoring=False
+    )
+    subprocess_reports = iter([None, _granted_report(), gui_report])
+    monkeypatch.setattr(
+        macos_app, "check_all_permissions_subprocess", lambda: next(subprocess_reports)
+    )
+    monkeypatch.setattr(macos_app, "check_all_permissions", lambda: gui_report)
+    monkeypatch.setattr(
+        macos_app, "check_accessibility_permission", lambda: gui_report.accessibility
+    )
+    monkeypatch.setattr(
+        macos_app, "check_input_monitoring_permission", lambda: gui_report.input_monitoring
+    )
 
-    assert result is None
-    assert pushed_errors == []
-    assert controller.daemon_controller.start_calls == 1
-    assert pushed_states == ["daemonState"]
+    workers = []
+
+    def fake_thread(*, target, daemon):
+        assert daemon
+        return types.SimpleNamespace(start=lambda: workers.append(target))
+
+    monkeypatch.setattr(macos_app, "threading", types.SimpleNamespace(Thread=fake_thread))
+
+    def finish_permission_check():
+        workers.pop(0)()
+        selector, payload, wait = captured["main_thread_calls"].pop(0)
+        assert selector == "applyPermissionCheckResult:"
+        assert wait is False
+        controller.applyPermissionCheckResult_(payload)
+
+    bridge.handle_action("confirmHotkey", {"hotkey": "right_shift"})
+    assert len(workers) == 1
+    timer = controller.permission_timer
+    assert timer.repeats
+    controller.pollPermissions_(timer)
+    assert len(workers) == 1
+    finish_permission_check()
+    assert controller.permission_timer is timer
+    assert not timer.invalidated
+    assert events[-1][1]["onboarding_step"] == "input_monitoring"
+
+    controller.pollPermissions_(timer)
+    finish_permission_check()
+    assert timer.invalidated
+    assert controller.permission_timer is None
+    pushed_state = [state for event, state in events if event == "permissionsChanged"][-1]
+    assert pushed_state["onboarding_step"] == "done"
+    assert pushed_state["permissions"]["input_monitoring"] is True
+    assert pushed_state["setup_required"] is False
+    assert controller.daemon_controller.is_running
+    assert not workers
+
+    state = bridge.handle_action("getState", {})
+    assert state["onboarding_step"] == "done"
+    assert state["permissions"] == pushed_state["permissions"]
+    assert len(workers) == 1
+
+    # Even after onboarding, a new result supersedes the previous grant.
+    bridge.handle_action("stopDictation", {})
+    bridge.handle_action("startDictation", {})
+    assert not controller.daemon_controller.is_running
+    assert len(workers) == 1
+    finish_permission_check()
+    state = controller._state_payload()
+    assert state["onboarding_step"] == "input_monitoring"
+    assert state["permissions"]["input_monitoring"] is False
+    assert state["setup_required"] is True
+    assert state["daemon_error_message"]
+    assert not controller.daemon_controller.is_running
+    assert controller.permission_timer is not None
+    assert not workers
+
+
+def test_pending_download_start_follows_the_model_that_finished(monkeypatch) -> None:
+    controller = _capture_app_delegate(monkeypatch, _StoppedDaemonController)["delegate"]
+    granted = _granted_report()
+    controller.onboarding_flow.start(
+        granted, language_already_selected=True, hotkey_already_confirmed=True
+    )
+    controller._setup_permission_report = granted
+    selected_model = "moonshine:tiny"
+    controller._configured_model_token = lambda: selected_model
+    controller._start_permission_check = lambda: None
+    controller._configured_backend_is_available = lambda: pytest.fail("Unexpected daemon start")
+
+    controller.applyModelDownloadProgress_({"type": "done", "model": selected_model})
+    selected_model = "moonshine:base"
+    controller.applyPermissionCheckResult_({"report": granted})
+
+    assert not controller.daemon_controller.is_running
 
 
 def test_webui_done_screen_omits_manual_voice_input_start_and_stop_buttons() -> None:
@@ -1380,7 +1329,7 @@ def _install_fake_status_menu(controller, language: str = "ja") -> types.SimpleN
     ):
         setattr(controller, name, _FakeStatusMenuItem())
     controller.bridge = types.SimpleNamespace(
-        handle_action=lambda _action, _payload: {"language": language},
+        get_state=lambda **_kwargs: {"language": language},
         current_language=lambda: language,
     )
     return button
@@ -1436,7 +1385,7 @@ def test_status_menu_returns_to_running_after_permissions_granted(monkeypatch) -
     )
     shown_routes: list[str] = []
     controller._show_onboarding_window_if_needed = lambda: shown_routes.append("onboarding")
-    controller._restart_permission_timer = lambda: None
+    controller._sync_permission_timer = lambda: None
     controller._state_payload = lambda: {}
 
     def fake_start(report=None, *, success_message_key="voice_input_started_message"):
@@ -2773,7 +2722,7 @@ def _llm_ask_controller(monkeypatch, mode: str, language: str = "ja"):
             text=types.SimpleNamespace(llm_correction=llm_cfg),
         ),
         current_language=lambda: language,
-        handle_action=lambda _action, _payload: {"language": language},
+        get_state=lambda **_kwargs: {"language": language},
     )
     controller._configured_backend_is_available = lambda: True
     controller._configured_model_token = lambda: "moonshine/base"
@@ -3094,7 +3043,7 @@ def test_speech_cpp_completion_only_recovers_current_saved_haas_config(monkeypat
     starts = []
     saved_model = "moonshine:tiny"
     controller._configured_model_token = lambda: saved_model
-    controller._start_daemon_if_ready = lambda: starts.append(saved_model)
+    controller._start_daemon_if_ready = lambda *, expected_model: starts.append(expected_model)
     for model, status, expected in (
         ("moonshine:tiny", "available", 0),
         ("haas:sakasegawa/Haas-ja-v1.0-GGUF", "override_invalid", 0),
@@ -3122,12 +3071,10 @@ def test_speech_cpp_recovery_uses_normal_permission_and_model_checks(monkeypatch
     controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.0-GGUF"
     controller._configured_backend_is_available = lambda: True
     controller._start_model_download = lambda *args: downloads.append(args)
-    controller._last_permission_report = macos_app.PermissionReport(False, True, True)
-    controller._start_daemon_if_ready()
+    controller._start_daemon_if_ready(macos_app.PermissionReport(False, True, True))
     assert errors and not downloads
-    controller._last_permission_report = macos_app.PermissionReport(True, True, True)
     monkeypatch.setattr(macos_app.model_download, "is_model_downloaded", lambda _: False)
-    controller._start_daemon_if_ready()
+    controller._start_daemon_if_ready(_granted_report())
     assert len(downloads) == 1
     assert not controller.daemon_controller.is_running
 
@@ -3155,7 +3102,7 @@ def test_speech_cpp_success_reprobes_selected_runtime_and_recovers_through_norma
 
     monkeypatch.setattr(macos_app, "_speech_cpp_runtime_status", probe)
     controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.0-GGUF"
-    controller._start_daemon_if_ready = lambda: effects.append("normal start")
+    controller._start_daemon_if_ready = lambda **_kwargs: effects.append("normal start")
     controller._start_speech_cpp_install()
     workers[0].target(*workers[0].args)
     assert effects == ["install", "probe"]

@@ -55,6 +55,36 @@ def test_config_example_documents_language_choices() -> None:
     assert "#   zh: Chinese transcription/correction" in example
 
 
+@pytest.mark.parametrize("fallback_writer", [False, True])
+def test_recording_start_sound_volume_loads_legacy_config_and_round_trips(
+    tmp_path: Path, monkeypatch, fallback_writer: bool
+) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text("[audio]\nrecording_start_sound = true\n", encoding="utf-8")
+    config = load_config(config_path)
+    assert config.audio.recording_start_sound is True
+    assert config.audio.recording_start_sound_volume == 0.4
+
+    if fallback_writer:
+        monkeypatch.setitem(sys.modules, "tomli_w", None)
+    config.audio.recording_start_sound_volume = 0.725
+    write_config(config_path, config)
+    assert load_config(config_path).audio.recording_start_sound_volume == 0.725
+
+
+@pytest.mark.parametrize(
+    "value", ["-0.01", "1.01", "nan", "inf", "-inf", "true", '"0.4"', '"loud"']
+)
+def test_load_config_rejects_invalid_recording_start_sound_volume(
+    tmp_path: Path, value: str
+) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(f"[audio]\nrecording_start_sound_volume = {value}\n", encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="audio.recording_start_sound_volume"):
+        load_config(config_path)
+
+
 def test_load_config_creates_missing_file(tmp_path: Path) -> None:
     cfg_path = tmp_path / "new.toml"
     loaded = load_config(cfg_path)

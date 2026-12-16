@@ -103,6 +103,11 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
       for (const match of value.matchAll(/<input id="([^"]+)" value="([^"]*)"/g)) {
         nodes.set(match[1], element(match[1], match[2]));
       }
+      for (const match of value.matchAll(/<output id="([^"]+)"[^>]*>([^<]*)/g)) {
+        const node = element(match[1]);
+        node.textContent = match[2];
+        nodes.set(node.id, node);
+      }
       if (value.includes('id="llm_cli_model-help"')) {
         nodes.set('llm_cli_model-help', element('llm_cli_model-help'));
       }
@@ -160,7 +165,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
     querySelectorAll(selector) {
       if (selector === 'select[id], input[id]') {
-        return [...nodes.values()].filter(node => ['language', 'output_mode', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds', 'llm_readable_format'].includes(node.id));
+        return [...nodes.values()].filter(node => ['language', 'output_mode', 'recording_start_sound', 'recording_start_sound_volume', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds', 'llm_readable_format'].includes(node.id));
       }
       if (selector === '[data-route]') {
         return [...nodes.values()].filter(node => node.dataset.route);
@@ -197,7 +202,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     setup_required: false, daemon_running: false, strings: {},
     settings: {
       model: 'moonshine:tiny', language: 'en', hotkey: 'right_cmd',
-      output_mode: 'direct_typing',
+      output_mode: 'direct_typing', recording_start_sound: false,
       llm_correction: {
         mode, provider: 'ollama', model: 'old', base_url: 'http://old', glossary,
         cli_model: '', cli_timeout_seconds: 30,
@@ -275,9 +280,14 @@ test('native snapshots retain dirty fields but refresh clean fields and model av
 test('save sends the displayed draft and acknowledged edits allow subsequent external updates', async () => {
   const f = fixture();
   f.edit('language', 'ja');
+  assert.equal(f.nodes.get('recording_start_sound').value, 'false');
+  f.edit('recording_start_sound', 'true', 'change');
+  f.push('daemonState', f.initial);
+  assert.equal(f.nodes.get('recording_start_sound').value, 'true');
   f.edit('llm_provider', '');
   f.select();
   const expected = f.payload();
+  assert.equal(expected.recording_start_sound, true);
   f.run(`bridge = async (action, payload) => {
     if (action === 'saveSettings') {
       if (JSON.stringify(payload) !== ${JSON.stringify(JSON.stringify(expected))}) throw Error('wrong payload');
@@ -294,6 +304,56 @@ test('save sends the displayed draft and acknowledged edits allow subsequent ext
   f.push('daemonState', snapshot);
   assert.equal(f.payload().language, 'zh');
   assert.equal(f.payload().model, 'moonshine:tiny');
+  assert.equal(f.payload().recording_start_sound, false);
+});
+
+test('recording start volume shows its percent and saves only edited values', async () => {
+  const f = fixture();
+  const id = 'recording_start_sound_volume';
+  const label = () => f.nodes.get(`${id}-percent`).textContent;
+  assert.match(f.html(), /for="recording_start_sound_volume">settings_recording_start_sound_volume_label/);
+  assert.match(f.html(), /type="range"\s+min="0" max="100" step="1"/);
+  assert.equal(f.nodes.get(id).value, '40');
+  assert.equal(label(), '40%');
+  assert.equal(f.payload()[id], undefined);
+  assert.equal(f.run('settingsHaveChanges()'), false);
+
+  const snapshot = structuredClone(f.initial);
+  snapshot.settings[id] = 0.725;
+  f.push('daemonState', structuredClone(snapshot));
+  assert.equal(f.nodes.get(id).value, '73');
+  assert.equal(label(), '73%');
+  assert.equal(f.payload()[id], undefined);
+  assert.equal(f.run('settingsHaveChanges()'), false);
+
+  f.edit(id, '100');
+  assert.equal(f.payload()[id], 1);
+  assert.equal(label(), '100%');
+  f.edit(id, '0');
+  assert.equal(f.payload()[id], 0);
+  assert.equal(label(), '0%');
+  assert.equal(f.nodes.get(id).attrs['aria-valuetext'], '0%');
+  assert.equal(f.run('settingsHaveChanges()'), true);
+
+  f.push('daemonState', structuredClone(snapshot));
+  f.nav('glossary');
+  f.nav('settings');
+  assert.equal(label(), '0%');
+
+  f.run(`bridge = async (action, payload) => {
+    if (action === 'saveSettings') {
+      if (payload.recording_start_sound_volume !== 0) throw Error('wrong volume');
+      return { saved: true, settings: { ...state.settings, ...payload } };
+    }
+    return state;
+  };`);
+  await f.run('saveSettings()');
+  assert.equal(label(), '0%');
+  assert.equal(f.payload()[id], undefined);
+  assert.equal(f.run('settingsHaveChanges()'), false);
+
+  f.push('daemonState', snapshot);
+  assert.equal(label(), '73%');
 });
 
 test('normalized save acknowledges sent LLM drafts and allows external updates', async () => {
@@ -630,6 +690,7 @@ for (const alreadyDownloaded of [false, true]) {
     f.push('daemonState', snapshot);
     assert.deepEqual(f.payload(), {
       model: 'moonshine:base', language: 'ja', hotkey: 'left_shift', output_mode: 'clipboard_paste',
+      recording_start_sound: false,
       llm_correction: {
         mode: 'ask', provider: 'draft-provider', model: 'external-model', base_url: '',
         readable_format: 'off',

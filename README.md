@@ -32,6 +32,12 @@ ptarmigan-flow run
 ```
 `pflow` is a shorthand alias, so `pflow doctor` / `pflow run` also work.
 
+The recording start sound is off by default. On macOS, turn it on in **Settings → Recording start sound**
+and set **Recording start sound volume** from 0% to 100% (default 40%).
+Run `pflow config audio` to edit both settings interactively, or run
+`pflow config audio --recording-start-sound-volume 0.65` to set the volume to 65%.
+Restart voice input to apply the changes.
+
 If playback audio quality drops while recording (for example with Bluetooth headsets),
 set `audio.input_device_policy = "playback_friendly"` and keep `audio.input_device` unset.
 

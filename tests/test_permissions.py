@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -206,10 +207,11 @@ def test_parse_permission_report_from_text_returns_none_when_incomplete() -> Non
 def test_check_all_permissions_subprocess_parses_stdout_and_uses_module_command() -> None:
     called: dict[str, object] = {}
 
-    def fake_run(command, *, capture_output, text):
+    def fake_run(command, *, capture_output, text, timeout):
         called["command"] = command
         called["capture_output"] = capture_output
         called["text"] = text
+        called["timeout"] = timeout
         return SimpleNamespace(
             returncode=0,
             stdout="\n".join(
@@ -238,11 +240,12 @@ def test_check_all_permissions_subprocess_parses_stdout_and_uses_module_command(
         ],
         "capture_output": True,
         "text": True,
+        "timeout": 3.0,
     }
 
 
 def test_check_all_permissions_subprocess_accepts_cli_incomplete_status_exit() -> None:
-    def fake_run(_command, *, capture_output, text):
+    def fake_run(_command, *, capture_output, text, timeout):
         assert capture_output is True
         assert text is True
         return SimpleNamespace(
@@ -285,7 +288,7 @@ def test_check_all_permissions_subprocess_returns_none_for_failed_exit_or_empty_
 
 
 def test_check_all_permissions_subprocess_uses_stderr_when_stdout_is_unparseable() -> None:
-    def fake_run(_command, *, capture_output, text):
+    def fake_run(_command, *, capture_output, text, timeout):
         assert capture_output is True
         assert text is True
         return SimpleNamespace(
@@ -310,13 +313,22 @@ def test_check_all_permissions_subprocess_uses_stderr_when_stdout_is_unparseable
 
 
 def test_check_all_permissions_subprocess_returns_none_when_runner_raises() -> None:
-    def fake_run(_command, *, capture_output, text):
+    def fake_run(_command, *, capture_output, text, timeout):
         raise OSError("boom")
 
     assert (
         check_all_permissions_subprocess(runner=fake_run, executable="/tmp/PtarmiganFlow")
         is None
     )
+
+
+def test_check_all_permissions_subprocess_discards_output_on_timeout() -> None:
+    def fake_run(command, *, capture_output, text, timeout):
+        raise subprocess.TimeoutExpired(
+            command, timeout, output=b"Microphone: OK\nAccessibility: OK\nInput Monitoring: OK"
+        )
+
+    assert check_all_permissions_subprocess(runner=fake_run) is None
 
 
 def test_check_permissions_in_launchd_context_short_circuits_on_non_macos(monkeypatch) -> None:

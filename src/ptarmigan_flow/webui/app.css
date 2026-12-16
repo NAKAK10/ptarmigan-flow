@@ -450,6 +450,25 @@ select {
   padding: 0 var(--space-4);
 }
 
+.range-label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+input[type="range"] {
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+input[type="range"]:focus-visible {
+  box-shadow: var(--accent-ring);
+}
+
 textarea {
   min-height: 96px;
   padding: var(--space-3) var(--space-4);

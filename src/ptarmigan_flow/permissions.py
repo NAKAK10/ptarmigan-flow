@@ -95,7 +95,7 @@ def check_all_permissions_subprocess(
         "check-permissions",
     ]
     try:
-        process = runner(command, capture_output=True, text=True)
+        process = runner(command, capture_output=True, text=True, timeout=3.0)
     except Exception as exc:
         LOGGER.debug("Could not run subprocess permission check: %s", exc)
         return None

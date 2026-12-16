@@ -490,6 +490,20 @@ function glossaryText(settings) {
   return glossaryDraftText ?? (settings.llm_correction?.glossary || []).join("\n");
 }
 
+const settingsFields = [
+  "model", "language", "hotkey", "output_mode", "recording_start_sound", "recording_start_sound_volume",
+];
+
+function recordingStartSoundVolumePercent(settings) {
+  return Math.round((settings.recording_start_sound_volume ?? 0.4) * 100);
+}
+
+function updateRecordingStartSoundVolumeLabel(input) {
+  const percent = `${input.value}%`;
+  document.getElementById("recording_start_sound_volume-percent").textContent = percent;
+  input.setAttribute("aria-valuetext", percent);
+}
+
 function settingsValues() {
   const settings = { ...state.settings, llm_correction: { ...state.settings?.llm_correction } };
   for (const [key, value] of Object.entries(settingsDraft)) {
@@ -506,6 +520,11 @@ function settingsValues() {
 function updateSettingsInputsInPlace() {
   const settings = settingsValues();
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
+    if (input.id === "recording_start_sound_volume") {
+      input.value = String(recordingStartSoundVolumePercent(settings));
+      updateRecordingStartSoundVolumeLabel(input);
+      return;
+    }
     const target = input.id.startsWith("llm_") ? settings.llm_correction : settings;
     const field = input.id.startsWith("llm_") ? input.id.slice(4) : input.id;
     input.value = input.id === "llm_readable_format"
@@ -566,6 +585,7 @@ function updateReadableFormatField() {
 
 function renderSettings() {
   const settings = settingsValues();
+  const volumePercent = recordingStartSoundVolumePercent(settings);
   const llm = settings.llm_correction || {};
   const models = state.models || [];
   return `
@@ -596,6 +616,23 @@ function renderSettings() {
           <label>${escapeHtml(t("settings_hotkey_label"))}</label>
           ${renderHotkeyCapture("hotkey", settings.hotkey)}
           <p class="form-help">${escapeHtml(t("settings_hotkey_help"))}</p>
+        </div>
+        ${selectRow(
+          "recording_start_sound",
+          "settings_recording_start_sound_label",
+          String(settings.recording_start_sound ?? false),
+          [
+            ["false", t("settings_recording_start_sound_off")],
+            ["true", t("settings_recording_start_sound_on")],
+          ],
+        )}
+        <div class="form-row">
+          <div class="range-label">
+            <label for="recording_start_sound_volume">${escapeHtml(t("settings_recording_start_sound_volume_label"))}</label>
+            <output id="recording_start_sound_volume-percent" for="recording_start_sound_volume" aria-hidden="true">${volumePercent}%</output>
+          </div>
+          <input id="recording_start_sound_volume" value="${volumePercent}" type="range"
+            min="0" max="100" step="1" aria-valuetext="${volumePercent}%" />
         </div>
         ${selectRow(
           "output_mode",
@@ -1050,6 +1087,7 @@ function inputRow(id, labelKey, value, { helpKey, list } = {}) {
 
 function settingsPayload(modelOverride = null) {
   const settings = settingsValues();
+  const recordingStartSound = document.getElementById("recording_start_sound");
   const llmValue = field =>
     document.getElementById(`llm_${field}`)?.value ?? settings.llm_correction?.[field];
   const providerFields = usesAgentCLI(llmValue("provider")) ? cliLLMFields : httpLLMFields;
@@ -1058,6 +1096,10 @@ function settingsPayload(modelOverride = null) {
     language: document.getElementById("language")?.value ?? settings.language,
     hotkey: document.getElementById("hotkey")?.dataset.hotkeyValue ?? settings.hotkey,
     output_mode: document.getElementById("output_mode")?.value ?? settings.output_mode,
+    recording_start_sound: recordingStartSound
+      ? recordingStartSound.value === "true" : settings.recording_start_sound,
+    ...(Object.hasOwn(settingsDraft, "recording_start_sound_volume")
+      ? { recording_start_sound_volume: settings.recording_start_sound_volume } : {}),
     llm_correction: {
       ...Object.fromEntries(["mode", "provider", ...providerFields].map(field => [
         field, llmValue(field),
@@ -1073,7 +1115,13 @@ function bindSettings() {
   updateReadableFormatField();
   app.querySelectorAll("select[id], input[id]").forEach((input) => {
     const remember = () => {
-      settingsDraft[input.id] = input.value;
+      if (input.id === "recording_start_sound_volume") {
+        settingsDraft[input.id] = Number(input.value) / 100;
+        updateRecordingStartSoundVolumeLabel(input);
+      } else {
+        settingsDraft[input.id] = input.id === "recording_start_sound"
+          ? input.value === "true" : input.value;
+      }
       if (input.id === "llm_provider" || input.id === "llm_cli_model") {
         updateLLMProviderFields(document.getElementById("llm_provider")?.value);
       }
@@ -1116,7 +1164,7 @@ function settingsHaveChanges() {
   const saved = state.settings;
   const llm = current.llm_correction;
   const providerFields = usesAgentCLI(llm.provider) ? cliLLMFields : httpLLMFields;
-  return ["model", "language", "hotkey", "output_mode"].some(key => current[key] !== saved[key]) ||
+  return settingsFields.some(key => current[key] !== saved[key]) ||
     ["mode", "provider", ...providerFields].some(key =>
       String(llm[key] ?? "").trim() !== String(saved.llm_correction?.[key] ?? "").trim()) ||
     readableFormatValue(llm) !== readableFormatValue(saved.llm_correction);
@@ -1200,6 +1248,8 @@ function settingsValidationText(errors) {
     language: "settings_language_label",
     hotkey: "settings_hotkey_label",
     output_mode: "settings_output_mode_label",
+    recording_start_sound: "settings_recording_start_sound_label",
+    recording_start_sound_volume: "settings_recording_start_sound_volume_label",
     "llm_correction.mode": "settings_llm_mode_label",
     "llm_correction.provider": "settings_llm_provider_label",
     "llm_correction.model": "settings_llm_model_label",
@@ -1292,7 +1342,7 @@ function mergeSavedSettings(saved, scope) {
   if (scope === "glossary") {
     settings.llm_correction.glossary = [...saved.llm_correction.glossary];
   } else {
-    for (const key of ["model", "language", "hotkey", "output_mode"]) {
+    for (const key of settingsFields) {
       settings[key] = saved[key];
     }
     for (const key of ["mode", "provider", ...httpLLMFields, ...cliLLMFields, "readable_format"]) {

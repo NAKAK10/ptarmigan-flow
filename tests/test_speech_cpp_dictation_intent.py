@@ -17,7 +17,12 @@ def intent_controller(monkeypatch, tmp_path):
     write_config(path, config)
     controller.bridge.deps.config_path = lambda: path
     controller.daemon_controller = _LLMRecordingDaemonController(path)
-    controller._last_permission_report = macos_app.PermissionReport(True, True, True)
+    granted = macos_app.PermissionReport(True, True, True)
+    controller._setup_permission_report = granted
+    # Complete permission preflights immediately while exercising runtime callbacks.
+    controller._start_permission_check = lambda: controller.applyPermissionCheckResult_(
+        {"report": granted}
+    )
     controller._push_daemon_state = lambda: None
     controller._install_hotkey_event_monitor = lambda: None
     controller._start_daemon_status_timer = lambda: None

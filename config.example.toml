@@ -61,6 +61,10 @@ trailing_silence_seconds = 1.0
 #   system_default: always use macOS default input device
 #   external_preferred: prefer non-default external input when available
 input_device_policy = "playback_friendly"
+# Play a short sound when recording starts on macOS.
+recording_start_sound = false
+# Recording start sound volume (0.0 = silent, 1.0 = maximum).
+recording_start_sound_volume = 0.4
 
 [model]
 device = "mps"

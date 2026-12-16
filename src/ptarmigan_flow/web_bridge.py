@@ -30,6 +30,7 @@ from ptarmigan_flow.config import (
     is_opencode_model,
     load_config,
     normalize_readable_format,
+    validate_recording_start_sound_volume,
     write_config,
 )
 from ptarmigan_flow.corrections_editor_model import (
@@ -147,6 +148,7 @@ class BridgeDependencies:
     hotkey_was_confirmed: Callable[[], bool] = onboarding_flow_module.hotkey_was_confirmed
     set_hotkey_capture_active: Callable[[bool], None] = _noop_set_hotkey_capture_active
     llm_mode_saved: Callable[[str], None] = _noop_llm_mode_saved
+    refresh_permissions: Callable[[], None] = _noop
 
 
 @dataclass(slots=True)
@@ -215,6 +217,11 @@ class WebBridgeDispatcher:
         return self._login_enabled_cache
 
     def _get_state(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.deps.refresh_permissions()
+        return self.get_state(use_cached_login=bool(payload.get("cached_login")))
+
+    def get_state(self, *, use_cached_login: bool = False) -> dict[str, Any]:
+        """Build the state payload for requests and native pushes."""
         config = self._load_config()
         language = str(config.language)
         report = self.deps.check_permissions()
@@ -228,7 +235,7 @@ class WebBridgeDispatcher:
             "models": self._model_entries_payload(),
             "speech_cpp": self.deps.speech_cpp_status(),
             "dictionary": self._load_dictionary({}),
-            "login_enabled": self._login_enabled(use_cache=bool(payload.get("cached_login"))),
+            "login_enabled": self._login_enabled(use_cache=use_cached_login),
             "daemon_running": bool(self.deps.daemon_is_running()),
             "strings": onboarding_strings.strings_for(language),
             "setup_required": self._setup_required(report),
@@ -269,8 +276,11 @@ class WebBridgeDispatcher:
         config = self._load_config()
         config.hotkey.key = hotkey
         self._write_config(config)
+        previous_step = self.onboarding_flow.current_step
         self.onboarding_flow.confirm_hotkey(hotkey)
         self.deps.mark_hotkey_confirmed()
+        if self.onboarding_flow.current_step != previous_step:
+            self.deps.refresh_permissions()
         return {"hotkey": hotkey, "onboarding_step": self.onboarding_flow.current_step}
 
     def _request_permission(self, payload: dict[str, Any]) -> dict[str, str]:
@@ -325,8 +335,20 @@ class WebBridgeDispatcher:
             language=language,
             hotkey=hotkey,
             output_mode=output_mode,
+            recording_start_sound=payload.get("recording_start_sound"),
         )
         errors = self._validate_settings(settings)
+        if "recording_start_sound" in payload and not isinstance(
+            settings.recording_start_sound, bool
+        ):
+            errors.append("recording_start_sound")
+        if "recording_start_sound_volume" in payload:
+            try:
+                settings.recording_start_sound_volume = validate_recording_start_sound_volume(
+                    payload["recording_start_sound_volume"]
+                )
+            except ValueError:
+                errors.append("recording_start_sound_volume")
         errors.extend(_validate_llm_payload(llm_payload))
         if errors:
             result = {"saved": False, "errors": errors}
@@ -339,6 +361,10 @@ class WebBridgeDispatcher:
         config.language = settings.language
         config.hotkey.key = settings.hotkey
         config.output.mode = OutputMode(settings.output_mode)
+        if settings.recording_start_sound is not None:
+            config.audio.recording_start_sound = settings.recording_start_sound
+        if settings.recording_start_sound_volume is not None:
+            config.audio.recording_start_sound_volume = settings.recording_start_sound_volume
         llm = config.text.llm_correction
         llm.mode = LLMCorrectionMode(str(llm_payload["mode"]).strip())
         provider = str(llm_payload["provider"]).strip()
@@ -477,6 +503,8 @@ def _settings_payload(config) -> dict[str, Any]:
         "language": str(config.language),
         "hotkey": str(config.hotkey.key),
         "output_mode": str(getattr(config.output.mode, "value", config.output.mode)),
+        "recording_start_sound": config.audio.recording_start_sound,
+        "recording_start_sound_volume": config.audio.recording_start_sound_volume,
         "llm_correction": {
             "mode": str(getattr(llm.mode, "value", llm.mode)),
             "provider": str(llm.provider),

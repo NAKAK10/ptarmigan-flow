@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import shutil
@@ -77,6 +78,7 @@ from ptarmigan_flow.config import (
     default_config_path,
     is_opencode_model,
     load_config,
+    validate_recording_start_sound_volume,
     write_config,
 )
 from ptarmigan_flow.launchd import (
@@ -517,6 +519,9 @@ def _prompt_float(
             except ValueError:
                 print("Please enter a number.")
                 continue
+        if not math.isfinite(value):
+            print("Please enter a finite number.")
+            continue
         if minimum is not None and value < minimum:
             print(f"Please enter a value >= {minimum}.")
             continue
@@ -1617,6 +1622,16 @@ def _edit_audio_section(config: object) -> None:
     config.audio.input_device_policy = type(config.audio.input_device_policy)(
         selected_input_device_policy
     )
+    config.audio.recording_start_sound = _prompt_bool(
+        "audio.recording_start_sound (play a sound when recording starts on macOS)",
+        config.audio.recording_start_sound,
+    )
+    config.audio.recording_start_sound_volume = _prompt_float(
+        "audio.recording_start_sound_volume (0.0–1.0)",
+        config.audio.recording_start_sound_volume,
+        minimum=0.0,
+        maximum=1.0,
+    )
 
 
 def _edit_stt_section(config: object) -> None:
@@ -1874,6 +1889,20 @@ def _run_config_editor(*, config_path: Path, section_name: str | None) -> int:
 
 
 def cmd_config(args: argparse.Namespace) -> int:
+    volume = getattr(args, "recording_start_sound_volume", None)
+    if volume is not None:
+        try:
+            volume = validate_recording_start_sound_volume(volume)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        config_path = _resolve_config_path(args.config)
+        config = load_config(config_path, allow_legacy_model_size=True)
+        config.audio.recording_start_sound_volume = volume
+        write_config(config_path, config)
+        print(f"Updated config: {config_path}")
+        return 0
+
     if not _is_interactive_session():
         print("`pflow config` requires an interactive terminal.", file=sys.stderr)
         return 2
