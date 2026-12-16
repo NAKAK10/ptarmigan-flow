@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 from ptarmigan_flow.stt.haas_runtime import SPEECH_CPP_PATH_ENV, find_speech_executable
 from ptarmigan_flow.stt.model_catalog import CatalogEntry, verified_model_entries
@@ -12,6 +13,7 @@ _BackendVariant = tuple[str, tuple[str, ...]]
 _BACKEND_VARIANTS: dict[str, tuple[_BackendVariant, ...]] = {
     # Keep the preset selectable even before the external runtime is installed.
     "haas": (("ptarmigan_flow.stt.haas", ("numpy", "huggingface_hub")),),
+    "kanaria": (("ptarmigan_flow.stt.kanaria", ("sherpa_onnx", "huggingface_hub")),),
     "moonshine": (("ptarmigan_flow.stt.moonshine", ("moonshine_voice",)),),
     "granite": (
         # mlx-audio's Granite model loads its tokenizer via transformers (no torch).
@@ -50,6 +52,8 @@ def is_backend_available(backend: str) -> bool:
     normalized = backend.strip().lower()
     if normalized == "vllm":
         return True
+    if normalized == "kanaria" and getattr(sys, "frozen", False):
+        return False
     variants = _BACKEND_VARIANTS.get(normalized)
     if variants is None:
         return False

@@ -283,7 +283,7 @@ def _normalize_top_level_language(value: str, *, model: str = "") -> str:
     if not normalized:
         raise ValueError("language must not be empty")
     validate_stt_language(model, normalized)
-    if model.partition(":")[0].strip().lower() == "haas":
+    if model.partition(":")[0].strip().lower() in {"haas", "kanaria"}:
         return normalized.lower()
     return normalized
 
@@ -295,7 +295,7 @@ def _normalize_stt_model(value: str) -> str:
     from ptarmigan_flow.stt.factory import parse_stt_model
 
     prefix, model_id = parse_stt_model(normalized)
-    if prefix == "haas":
+    if prefix in {"haas", "kanaria"}:
         return f"{prefix}:{model_id}"
     return normalized
 

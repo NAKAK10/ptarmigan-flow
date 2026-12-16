@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_TOKEN
 from ptarmigan_flow.stt.model_catalog import (
     HUB_SEARCH_BACKENDS,
     CatalogEntry,
@@ -58,6 +59,7 @@ def test_verified_model_entries_tokens_in_order() -> None:
         "cohere:mlx-community/cohere-transcribe-2.0-8bit",
         "cohere:mlx-community/cohere-transcribe-2.0-nano-8bit",
         f"haas:{HAAS_HF_MODEL_ID}",
+        KANARIA_MODEL_TOKEN,
     ]
     assert all(entry.verified for entry in entries)
     assert all(entry.source == "preset" for entry in entries)

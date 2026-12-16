@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_ID as HAAS_HF_MODEL_ID
+from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_ID, KANARIA_MODEL_TOKEN
 
 VOXTRAL_HF_MODEL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 VOXTRAL_MLX_MODEL_ID = "mlx-community/Voxtral-Mini-4B-Realtime-6bit"
@@ -17,9 +18,14 @@ COHERE_NANO_MLX_MODEL_ID = "mlx-community/cohere-transcribe-2.0-nano-8bit"
 
 
 def validate_stt_language(model: str, language: str) -> None:
-    """Validate Haas's fixed language without changing any user's settings."""
+    """Validate the configured language against the selected backend."""
     prefix, _separator, model_id = model.strip().partition(":")
-    if prefix.strip().lower() == "haas":
+    prefix = prefix.strip().lower()
+    if prefix == "kanaria":
+        resolve_runtime_model_id(prefix=prefix, model_id=model_id, macos_arm64=False)
+        if language.strip().lower() != "ja":
+            raise ValueError("Kanaria is Japanese-only. Set language='ja' before selecting it.")
+    elif prefix == "haas":
         if model_id.strip() != HAAS_HF_MODEL_ID:
             raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q4_K)")
         if language.strip().lower() not in {"ja", "auto"}:
@@ -76,6 +82,8 @@ def resolve_runtime_model_id(
     normalized_model_id = model_id.strip()
     if normalized_prefix == "haas" and normalized_model_id != HAAS_HF_MODEL_ID:
         raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q4_K)")
+    if normalized_prefix == "kanaria" and normalized_model_id != KANARIA_MODEL_ID:
+        raise ValueError(f"Kanaria supports only {KANARIA_MODEL_TOKEN} (INT8)")
     if normalized_prefix == "voxtral" and macos_arm64:
         return resolve_voxtral_mlx_model_id(normalized_model_id)
     if normalized_prefix == "granite" and macos_arm64:
