@@ -22,14 +22,14 @@ from ptarmigan_flow.stt.speech_cpp_installer import _managed_speech_cpp_executab
 
 LOGGER = logging.getLogger(__name__)
 SPEECH_CPP_PATH_ENV = "PTARMIGAN_FLOW_SPEECH_CPP_PATH"
-MIN_SPEECH_CPP_VERSION = (0, 9, 4)
+MIN_SPEECH_CPP_VERSION = (0, 20, 0)
 _VERSION_TIMEOUT_SECONDS = 5.0
 _WORKER_STARTUP_TIMEOUT_SECONDS = 5.0
 _REAP_TIMEOUT_SECONDS = 2.0
 _MAX_STDOUT_BYTES = 1024 * 1024
 _MAX_DIAGNOSTIC_BYTES = 2000
 _INSTALL_GUIDANCE = (
-    "Install speech.cpp >=0.9.4 from https://github.com/nyosegawa/speech.cpp/releases "
+    "Install speech.cpp >=0.20.0 from https://github.com/nyosegawa/speech.cpp/releases "
     f"and set {SPEECH_CPP_PATH_ENV} to its speech executable if needed."
 )
 
@@ -98,6 +98,13 @@ class SpeechCppRuntime:
         self._executable = executable
         self._generation = 0
         self._closed = False
+
+    @property
+    def executable(self) -> Path:
+        with self._lock:
+            if self._executable is None:
+                raise RuntimeError("speech.cpp executable is unresolved; run preflight first")
+            return self._executable
 
     @property
     def generation(self) -> int:
@@ -259,6 +266,7 @@ class SpeechCppRuntime:
         model_path: Path,
         device: str,
         language: str,
+        transcript_mode: str,
         version: str,
         idle_seconds: int,
         deadline: float,
@@ -301,7 +309,12 @@ class SpeechCppRuntime:
                             language=language,
                         )
                     request_started_at = time.monotonic()
-                    transcript = stream.transcribe(pcm, request_id=request_id, deadline=deadline)
+                    transcript = stream.transcribe(
+                        pcm,
+                        request_id=request_id,
+                        deadline=deadline,
+                        transcript_mode=transcript_mode,
+                    )
                     finished_at = time.monotonic()
                 with self._lock:
                     self._check_generation(generation)

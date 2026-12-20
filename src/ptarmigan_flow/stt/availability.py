@@ -40,7 +40,7 @@ def backend_runtime_guidance(backend: str) -> str | None:
     except (OSError, RuntimeError) as exc:
         return str(exc)
     return (
-        "Install external speech.cpp >=0.9.4 from "
+        "Install external speech.cpp >=0.20.0 from "
         "https://github.com/nyosegawa/speech.cpp/releases. "
         f"Set {SPEECH_CPP_PATH_ENV} to the speech executable if needed; "
         "~/.local/bin, /opt/homebrew/bin and /usr/local/bin are also searched."

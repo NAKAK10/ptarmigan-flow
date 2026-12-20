@@ -757,9 +757,9 @@ class PtarmiganFlowDaemon:
     def _transcribe_final_audio(self, item: _QueuedAudio) -> None:
         timing = item.timing
         emitted = item.emitted_prefix
-        # Live input already emitted partial text while the key was held. Compare
-        # one final transcript against it to avoid re-emitting duplicated chunks.
-        if not self._enable_streaming or emitted:
+        # Realtime backends keep a session across ticks. Transcribe finalizes it
+        # even if no partial text has been emitted yet.
+        if not self._enable_streaming or emitted or self._supports_realtime_input:
             with timing.stt_step() if timing is not None else nullcontext():
                 text = self.transcriber.transcribe(item.audio, self.config.audio.sample_rate)
             if timing is not None:

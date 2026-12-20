@@ -25,7 +25,7 @@ from ptarmigan_flow.presentation.cli import commands
 from ptarmigan_flow.stt import availability, model_download
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
 from ptarmigan_flow.stt.haas import HaasSTTBackend
-from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_ID, HAAS_MODEL_TOKEN, HAAS_Q4_K_ARTIFACT
+from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_ARTIFACT, HAAS_MODEL_ID, HAAS_MODEL_TOKEN
 from ptarmigan_flow.stt.model_catalog import (
     HUB_SEARCH_BACKENDS,
     search_hub_models,
@@ -175,7 +175,7 @@ def test_haas_auto_corrects_in_japanese_without_changing_speech_or_persisted_lan
     [
         ("moonshine:tiny", "auto", "en"),
         ("mlx:example/model", "fr", "fr"),
-        ("haas:sakasegawa/Haas-ja-v1.0-GGUF", "ja", "ja"),
+        ("haas:sakasegawa/Haas-ja-v1.5-GGUF", "ja", "ja"),
         ("moonshine:tiny", None, "en"),
     ],
 )
@@ -188,8 +188,10 @@ def test_runtime_language_fallbacks_remain_unchanged(model, language, expected):
 def test_catalog_fixed_preset_does_not_claim_generic_hub_support() -> None:
     entry = next(entry for entry in verified_model_entries() if entry.token == HAAS_MODEL_TOKEN)
     assert entry.backend == "haas" and entry.verified
-    assert "Q4_K" in entry.label and "Japanese" in entry.label
-    assert "speech.cpp >=0.9.4" in entry.description
+    assert entry.label == "Haas Japanese v1.5 (Q8_0)"
+    assert "684 MB Q8_0" in entry.description
+    assert "speech.cpp >=0.20.0" in entry.description
+    assert "live incremental dictation" in entry.description
     assert "haas" not in HUB_SEARCH_BACKENDS
     with pytest.raises(ValueError, match="arbitrary Hub GGUFs"):
         search_hub_models("anything", backend="haas")
@@ -199,19 +201,19 @@ def test_catalog_fixed_preset_does_not_claim_generic_hub_support() -> None:
 def artifact(tmp_path, monkeypatch):
     data = b"synthetic downloaded model"
     artifact = replace(
-        HAAS_Q4_K_ARTIFACT,
+        HAAS_MODEL_ARTIFACT,
         size_bytes=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
     )
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
-    monkeypatch.setattr(model_download, "HAAS_Q4_K_ARTIFACT", artifact)
+    monkeypatch.setattr(model_download, "HAAS_MODEL_ARTIFACT", artifact)
     return artifact, data
 
 
 def _download_fixture(artifact, data, calls):
     def download(**kwargs):
         calls.append(kwargs)
-        progress = kwargs["tqdm_class"](total=len(data), desc="Q4_K bytes", mininterval=0)
+        progress = kwargs["tqdm_class"](total=len(data), desc="Q8_0 bytes", mininterval=0)
         progress.update(len(data) // 2)
         progress.update(len(data) - len(data) // 2)
         progress.close()
@@ -257,7 +259,7 @@ def test_cache_status_ignores_other_files_and_download_repairs_corrupt_bytes(art
     path = spec.cached_path()
     path.parent.mkdir(parents=True)
     (path.parent / "README.md").write_text("present")
-    (path.parent / "Haas-616M-ja-v1.0-Q8_0.gguf").write_bytes(data)
+    (path.parent / "Haas-629M-ja-v1.5-F16.gguf").write_bytes(data)
     assert not model_download.is_model_downloaded(HAAS_MODEL_TOKEN)
     path.write_bytes(b"partial")
     assert not model_download.is_model_downloaded(HAAS_MODEL_TOKEN)
@@ -476,15 +478,15 @@ def test_cli_leaving_haas_auto_requires_explicit_language_choice(tmp_path, monke
 def test_cli_doctor_reports_path_version_cache_and_failure(artifact, monkeypatch) -> None:
     monkeypatch.setattr(commands, "find_speech_executable", lambda: Path("/custom/speech"))
     monkeypatch.setattr(
-        commands.SpeechCppRuntime, "check_version", lambda *args, **kwargs: (0, 9, 4)
+        commands.SpeechCppRuntime, "check_version", lambda *args, **kwargs: (0, 20, 0)
     )
     lines = commands._haas_diagnostics(HAAS_MODEL_TOKEN)
-    assert "Haas Q4_K downloaded: no" in lines
+    assert "Haas Q8_0 downloaded: no" in lines
     assert "speech.cpp executable: /custom/speech" in lines
-    assert "speech.cpp version: 0.9.4 (>=0.9.4 required)" in lines
+    assert "speech.cpp version: 0.20.0 (>=0.20.0 required)" in lines
 
     def fail(*args, **kwargs):
-        raise RuntimeError("speech.cpp 0.9.3 is too old; install >=0.9.4")
+        raise RuntimeError("speech.cpp 0.19.9 is too old; install >=0.20.0")
 
     monkeypatch.setattr(commands.SpeechCppRuntime, "check_version", fail)
     assert "ERROR" in commands._haas_diagnostics(HAAS_MODEL_TOKEN)[-1]
@@ -537,7 +539,7 @@ def test_both_gui_validators_and_save_paths(language, tmp_path, monkeypatch):
         deps=BridgeDependencies(
             config_path=lambda: path,
             available_model_entries=lambda: entries,
-            backend_runtime_guidance=lambda _backend: "Install speech.cpp >=0.9.4",
+            backend_runtime_guidance=lambda _backend: "Install speech.cpp >=0.20.0",
             is_model_downloaded=lambda _token: False,
         )
     )
@@ -570,7 +572,7 @@ def test_both_gui_validators_and_save_paths(language, tmp_path, monkeypatch):
         settings.save(path)
         assert load_config(path).language == language
     card = dispatcher.handle_action("listModels", {})["models"][0]
-    assert "Install speech.cpp >=0.9.4" in card["description"]
+    assert "Install speech.cpp >=0.20.0" in card["description"]
     assert card["token"] == HAAS_MODEL_TOKEN and not card["downloaded"]
 
 
@@ -584,7 +586,7 @@ def test_packaging_uses_shared_download_dependencies_without_bundling_speech() -
         assert requirement in pyproject["project"]["dependencies"] and requirement in release
         name = requirement.split(">=", 1)[0]
         assert {"name": name} in root["dependencies"]
-    for module in ("haas", "haas_artifact", "haas_runtime"):
+    for module in ("haas", "haas_artifact", "haas_live", "haas_runtime"):
         assert f'"ptarmigan_flow.stt.{module}"' in spec
     common = spec.split("REQUIRED_RUNTIME_MODULES = (", 1)[1].split(")", 1)[0]
     assert '"huggingface_hub"' in common and '"tqdm"' in common
@@ -595,16 +597,26 @@ def test_documentation_covers_explicit_selection_runtime_and_limits() -> None:
     text = Path("docs/haas.md").read_text()
     for required in (
         HAAS_MODEL_TOKEN,
-        HAAS_Q4_K_ARTIFACT.revision,
-        HAAS_Q4_K_ARTIFACT.sha256,
+        HAAS_MODEL_ARTIFACT.filename,
+        f"{HAAS_MODEL_ARTIFACT.size_bytes:,} bytes",
+        HAAS_MODEL_ARTIFACT.revision,
+        HAAS_MODEL_ARTIFACT.sha256,
         "PTARMIGAN_FLOW_SPEECH_CPP_PATH",
         "~/.local/bin/speech",
-        "0.9.4",
-        "every utterance",
-        "VAD",
+        "0.20.0",
+        "v0.20.0/tools/catalog/catalog.json",
+        "live incremental transcription",
+        "chunk_size_ms=160",
+        "silero-vad",
+        "offline one-shot transcription",
         "Japanese only",
         "pflow config language",
+        "## Fillers / output style",
+        '[stt.haas]\ntranscript_mode = "verbatim"',
+        "フィラー処理",
+        "live, one-shot, and resident worker transcription",
     ):
         assert required in text
     defaults = tomllib.loads(Path("config.example.toml").read_text())
     assert defaults["language"] == "en" and defaults["stt"]["model"] == "moonshine:tiny"
+    assert defaults["stt"]["haas"]["transcript_mode"] == "intended"

@@ -72,6 +72,7 @@ from ptarmigan_flow.config import (
     CLI_LLM_TIMEOUT_MAX,
     CLI_LLM_TIMEOUT_MIN,
     AppConfig,
+    HaasTranscriptMode,
     InputDevicePolicy,
     LLMProvider,
     VLLMStartupPreset,
@@ -1554,6 +1555,21 @@ def _prompt_stt_model(current: str) -> str:
         return token
 
 
+def _prompt_haas_transcript_mode(
+    current: HaasTranscriptMode = HaasTranscriptMode.INTENDED,
+) -> HaasTranscriptMode:
+    selected = _prompt_choice_with_descriptions(
+        "stt.haas.transcript_mode",
+        current.value,
+        [
+            ("intended", "Remove fillers and restarts; readable output."),
+            ("verbatim", "Keep fillers and restarts as spoken."),
+        ],
+        note="Always stored. Used only when stt.model is haas:... Default: intended.",
+    )
+    return HaasTranscriptMode(selected)
+
+
 def _prompt_language(current: str, *, allow_auto: bool = False) -> str:
     current_language = str(current).strip() or "en"
     builtins = [
@@ -1645,6 +1661,10 @@ def _edit_stt_section(config: object) -> None:
     config.stt.vllm.startup_preset = type(config.stt.vllm.startup_preset)(
         selected_vllm_startup_preset
     )
+    if parse_stt_model(config.stt.model)[0] == "haas":
+        config.stt.haas.transcript_mode = _prompt_haas_transcript_mode(
+            config.stt.haas.transcript_mode
+        )
 
 
 def _edit_language_section(config: object) -> None:
@@ -2809,14 +2829,14 @@ def _print_codesign_info(target_path: str) -> None:
 
 
 def _haas_diagnostics(model_token: str) -> list[str]:
-    lines = [f"Haas Q4_K downloaded: {_stt_model_downloaded_display(model_token)}"]
+    lines = [f"Haas Q8_0 downloaded: {_stt_model_downloaded_display(model_token)}"]
     runtime = SpeechCppRuntime()
     try:
         executable = find_speech_executable()
         if executable is not None:
             lines.append(f"speech.cpp executable: {executable}")
         version = runtime.check_version(generation=runtime.generation)
-        lines.append(f"speech.cpp version: {'.'.join(map(str, version))} (>=0.9.4 required)")
+        lines.append(f"speech.cpp version: {'.'.join(map(str, version))} (>=0.20.0 required)")
     except RuntimeError as exc:
         lines.append(f"speech.cpp: ERROR ({exc})")
     finally:

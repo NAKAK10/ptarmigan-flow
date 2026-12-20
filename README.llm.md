@@ -1,10 +1,10 @@
 # README for LLMs and Agents
 
-Optional Japanese Haas Q4_K setup, runtime discovery, pinned downloads and recording
+Optional Japanese Haas Q8_0 setup, runtime discovery, pinned downloads and recording
 limits are documented in [docs/haas.md](docs/haas.md). Settings → Haas offers
-**Install speech.cpp** / **Retry** for the official pinned 0.10.1 macOS arm64 Metal
+**Install speech.cpp** / **Retry** for the official pinned 0.20.0 macOS arm64 Metal
 ZIP, verified with a hardcoded SHA256, on Apple Silicon (including Rosetta).
-There is no `pflow` runtime installation command; manual speech.cpp >=0.9.4 setup
+There is no `pflow` runtime installation command; manual speech.cpp >=0.20.0 setup
 remains available, and Intel Macs need a compatible source build. Runtime priority
 is explicit `PTARMIGAN_FLOW_SPEECH_CPP_PATH`, then the managed runtime, then external
 PATH/common locations. Installing speech.cpp through the app activates the managed

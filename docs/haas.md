@@ -1,8 +1,8 @@
-# Haas Japanese Q4_K
+# Haas Japanese v1.5 (Q8_0)
 
 Haas is an optional Japanese recognizer. Your current model, language and other
 settings stay unchanged until you explicitly select it. This integration supports
-only `haas:sakasegawa/Haas-ja-v1.0-GGUF`, using its pinned Q4_K file. It does not
+only `haas:sakasegawa/Haas-ja-v1.5-GGUF`, using its pinned Q8_0 file. It does not
 make arbitrary Hugging Face GGUF models compatible with speech.cpp, llama.cpp,
 Ollama or LM Studio.
 
@@ -10,12 +10,12 @@ Ollama or LM Studio.
 
 On Apple Silicon, open Settings and use **Install speech.cpp** on the Haas card
 (or **Retry** after a failure). This also works when the app runs under Rosetta
-on Apple Silicon. The app downloads only the official pinned speech.cpp **0.10.1
+on Apple Silicon. The app downloads only the official pinned speech.cpp **0.20.0
 macOS arm64 Metal ZIP**, verifies its hardcoded SHA256, and installs the standalone
 `speech` executable at:
 
 ```text
-~/Library/Application Support/ptarmigan-flow/runtimes/speech.cpp/0.10.1/macos-arm64-metal/speech
+~/Library/Application Support/ptarmigan-flow/runtimes/speech.cpp/0.20.0/macos-arm64-metal/speech
 ```
 
 No sudo, Homebrew or shell changes are needed. Existing external executables and
@@ -30,8 +30,8 @@ is a Settings action; there is no corresponding `pflow` installation command.
 
 ## Manual runtime installation (CLI or source build)
 
-Install **nyosegawa/speech.cpp 0.9.4 or later** using its
-[installation documentation](https://github.com/nyosegawa/speech.cpp/blob/v0.9.4/docs/install.md)
+Install **nyosegawa/speech.cpp 0.20.0 or later** using its
+[installation documentation](https://github.com/nyosegawa/speech.cpp/blob/v0.20.0/docs/install.md)
 and [release archives](https://github.com/nyosegawa/speech.cpp/releases). Choose the
 archive for your platform and verify its release SHA256SUMS before installing.
 The macOS release is for Apple Silicon; Intel Macs need a compatible source build.
@@ -39,7 +39,7 @@ The executable is not bundled with Ptarmigan Flow; manual installation remains
 available for CLI users and compatible source builds.
 
 Confirm the installation yourself with `speech --version`; it must identify itself
-as `speech.cpp` and report at least `0.9.4`.
+as `speech.cpp` and report at least `0.20.0`.
 
 Executable discovery searches, in order:
 
@@ -59,7 +59,7 @@ background preflight checks the version, checksum and an actual short recognitio
 
 ## Choose the model and language
 
-In Settings, choose **Japanese** in Language and **Haas Japanese v1.0 (Q4_K)** in
+In Settings, choose **Japanese** in Language and **Haas Japanese v1.5 (Q8_0)** in
 the existing model selector, then save. A conflicting English or Chinese selection
 is rejected with guidance; selecting Haas does not silently change your language.
 The model card remains visible before speech.cpp is installed and explains the
@@ -73,8 +73,8 @@ For the CLI:
 
 ```sh
 pflow config language       # choose ja before selecting Haas
-pflow list model            # choose haas:sakasegawa/Haas-ja-v1.0-GGUF
-pflow download-model --model haas:sakasegawa/Haas-ja-v1.0-GGUF
+pflow list model            # choose haas:sakasegawa/Haas-ja-v1.5-GGUF
+pflow download-model --model haas:sakasegawa/Haas-ja-v1.5-GGUF
 pflow doctor
 pflow run
 ```
@@ -86,15 +86,15 @@ pflow run
 language = "ja" # "auto" is also accepted for Haas
 
 [stt]
-model = "haas:sakasegawa/Haas-ja-v1.0-GGUF"
+model = "haas:sakasegawa/Haas-ja-v1.5-GGUF"
 ```
 
 The separate GUI model Download action and CLI download command fetch only
-`Haas-616M-ja-v1.0-Q4_K.gguf` (351,901,216 bytes), from revision
-`25c400baaa9c002df8feffc140804e84228f069b`. Its SHA-256 is
-`d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f`.
+`Haas-629M-ja-v1.5-Q8_0.gguf` (683,840,800 bytes), from revision
+`ddee7137f2df76c246607664c136d2a29aba30a2`. Its SHA-256 is
+`33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b`.
 These values come from the
-[speech.cpp 0.9.4 catalog](https://github.com/nyosegawa/speech.cpp/blob/v0.9.4/tools/catalog/catalog.json).
+[speech.cpp 0.20.0 catalog](https://github.com/nyosegawa/speech.cpp/blob/v0.20.0/tools/catalog/catalog.json).
 Other quantizations, old revisions and README-only snapshots do not count as
 downloaded. Cache status checks the exact filename and size; downloading and
 preflight verify the checksum. To repair corrupt cached bytes, run the explicit
@@ -107,17 +107,47 @@ The cache respects `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
 file works offline. CLI startup downloads a missing file after permissions are
 checked; the GUI uses its existing download/progress flow before startup.
 
+## Fillers / output style
+
+Ptarmigan Flow defaults to `intended` for Haas-ja-v1.5, which removes fillers
+such as えーと and あの along with restarts for more readable text. To keep them
+as spoken, choose `verbatim` in Mac app Settings under **Filler handling
+(Haas v1.5)** (**フィラー処理**) or run `pflow config stt`. You can also set
+the mode in your config file.
+
+```toml
+[stt.haas]
+transcript_mode = "verbatim"
+```
+
+The setting applies to live, one-shot, and resident worker transcription.
+If dictation is already running, stop and start it to load the new mode.
+Enabled LLM correction can also remove fillers after transcription, including
+when Haas uses `verbatim`.
+
 ## Latency and recording limits
 
-By default, each utterance starts a fresh process and reloads the weights. Loading and
-initialization add overhead on every utterance, but this is not necessarily the
-full initial cold-start penalty: OS file caches and runtime/driver caches can make
-later invocations substantially faster. The adapter returns one final transcript
-after release. Preflight runs a separate short probe and discards its text.
+Haas v1.5 uses speech.cpp 0.20.0 for live incremental transcription. With
+streaming enabled, `direct_typing` output, and LLM correction off, partial text
+appears while you hold the hotkey. Speech.cpp processes 160 ms chunks
+(`chunk_size_ms=160`) and uses silero-vad to segment speech. Algorithmic latency
+is about 0.8 seconds, plus processing time. Loading the model can delay the first
+partial update.
 
-In a limited local smoke on an M3 with 16 GB RAM, speech.cpp 0.10.1 and the
-pinned Q4_K model recognized the same synthesized Japanese utterance exactly in
-two `ja` adapter calls and one `auto` call. Initial preflight took 5.63 seconds;
+Speech.cpp automatically fetches the 1.2 MB silero-vad model on first live use
+and caches it locally. If live transcription fails, for example when using VAD
+offline before the first download, release runs offline one-shot transcription on
+the full recording. On release the app reconciles the final transcript with any
+text already typed and appends the remaining text.
+
+With streaming disabled, the default one-shot path starts a fresh process and
+loads the weights after release. OS file caches and runtime or driver caches
+can speed up subsequent loads. Preflight runs a separate short probe and
+discards its text.
+
+In a limited local smoke on an M3 with 16 GB RAM using the previous Haas preset,
+the same synthesized Japanese utterance was recognized exactly in two `ja`
+adapter calls and one `auto` call. Initial preflight took 5.63 seconds;
 the following adapter calls took 0.26–0.32 seconds, and repeated raw CLI calls
 took 0.22–0.30 seconds. These are observations from one short input and machine,
 not a robust benchmark, guaranteed latency or a comparison with Whisper accuracy.
@@ -129,15 +159,14 @@ or the CPU when none is available. The app's existing `mps` default maps to
 `mps`. Other values, including runtime-specific device names, are rejected by
 this adapter with guidance to choose one of these settings.
 
-Use short push-to-talk utterances. The model can drop sentences in long,
-multi-sentence recordings, and its attention memory grows with input length.
-Speech.cpp recommends VAD segmentation for long recordings; this integration
-does not enable VAD or download a second model. The default 30-second recording
-limit is unchanged, and increasing it does not remove this limitation.
+Use short push-to-talk utterances in one-shot mode. The model can drop sentences
+in long, multi-sentence recordings, and its attention memory grows with input
+length. Live mode uses VAD segmentation with a 60-second maximum speech segment.
+The default recording limit is 30 seconds.
 
 Requests have a 20–60 second inference timeout. Nonzero exits, model-limited or
-incomplete results, and malformed output are errors; partial text is not pasted.
-Stopping voice input cancels the owned process and cleans up its temporary WAV.
+incomplete results, and malformed output are errors. Stopping voice input
+cancels the owned process and cleans up any temporary WAV.
 Actual end-to-end latency and recognition quality depend on the machine and audio;
 no benchmark result is promised by this integration.
 

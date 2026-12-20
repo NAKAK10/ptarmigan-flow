@@ -100,7 +100,7 @@ Implemented in `src/ptarmigan_flow/logging_setup.py` → `configure_logging(leve
 | `APP_VERSION` | Overrides version string when building with PyInstaller |
 | `PTARMIGAN_FLOW_SPEECH_CPP_PATH` | Explicit `speech` executable path for the optional [Haas backend](docs/haas.md); takes precedence over the managed runtime, then PATH/common locations |
 
-The Settings Haas card installs pinned speech.cpp 0.10.1 on Apple Silicon,
+The Settings Haas card installs pinned speech.cpp 0.20.0 on Apple Silicon,
 including when the app runs under Rosetta. PyInstaller requires
 `ptarmigan_flow.stt.speech_cpp_installer`; the executable is downloaded separately,
 not bundled. See [Haas setup](docs/haas.md) for the verified download, managed path,

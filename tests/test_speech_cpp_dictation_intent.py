@@ -13,7 +13,7 @@ def intent_controller(monkeypatch, tmp_path):
     path = tmp_path / "config.toml"
     config = AppConfig()
     config.language = "ja"
-    config.stt.model = "haas:sakasegawa/Haas-ja-v1.0-GGUF"
+    config.stt.model = "haas:sakasegawa/Haas-ja-v1.5-GGUF"
     write_config(path, config)
     controller.bridge.deps.config_path = lambda: path
     controller.daemon_controller = _LLMRecordingDaemonController(path)
@@ -47,7 +47,7 @@ def intent_controller(monkeypatch, tmp_path):
                 "operation_id": controller._speech_cpp_operation_id,
                 "finished": True,
                 "recover": kind == "install",
-                "status": {"status": "available", "version": "0.10.1", "install_allowed": False},
+                "status": {"status": "available", "version": "0.20.0", "install_allowed": False},
             }
         )
         assert events[-1][1]["status"] == "available"

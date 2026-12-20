@@ -28,7 +28,7 @@ def test_haas_missing_runtime_surfaces_installation_guidance(monkeypatch) -> Non
     controller = captured["delegate"]
     controller.bridge = types.SimpleNamespace(
         _load_config=lambda: types.SimpleNamespace(
-            stt=types.SimpleNamespace(model="haas:sakasegawa/Haas-ja-v1.0-GGUF")
+            stt=types.SimpleNamespace(model="haas:sakasegawa/Haas-ja-v1.5-GGUF")
         )
     )
     errors = []
@@ -37,7 +37,7 @@ def test_haas_missing_runtime_surfaces_installation_guidance(monkeypatch) -> Non
     monkeypatch.setattr(
         macos_app.availability,
         "backend_runtime_guidance",
-        lambda _: "Install speech.cpp >=0.9.4; set PTARMIGAN_FLOW_SPEECH_CPP_PATH",
+        lambda _: "Install speech.cpp >=0.20.0; set PTARMIGAN_FLOW_SPEECH_CPP_PATH",
     )
     assert not controller._configured_backend_is_available()
     assert "PTARMIGAN_FLOW_SPEECH_CPP_PATH" in errors[0]
@@ -3046,8 +3046,8 @@ def test_speech_cpp_completion_only_recovers_current_saved_haas_config(monkeypat
     controller._start_daemon_if_ready = lambda *, expected_model: starts.append(expected_model)
     for model, status, expected in (
         ("moonshine:tiny", "available", 0),
-        ("haas:sakasegawa/Haas-ja-v1.0-GGUF", "override_invalid", 0),
-        ("haas:sakasegawa/Haas-ja-v1.0-GGUF", "available", 1),
+        ("haas:sakasegawa/Haas-ja-v1.5-GGUF", "override_invalid", 0),
+        ("haas:sakasegawa/Haas-ja-v1.5-GGUF", "available", 1),
     ):
         saved_model = model
         controller._speech_cpp_busy = True
@@ -3068,7 +3068,7 @@ def test_speech_cpp_recovery_uses_normal_permission_and_model_checks(monkeypatch
     errors, downloads = [], []
     controller._push_daemon_error = errors.append
     controller._push_daemon_state = lambda: None
-    controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.0-GGUF"
+    controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.5-GGUF"
     controller._configured_backend_is_available = lambda: True
     controller._start_model_download = lambda *args: downloads.append(args)
     controller._start_daemon_if_ready(macos_app.PermissionReport(False, True, True))
@@ -3095,13 +3095,13 @@ def test_speech_cpp_success_reprobes_selected_runtime_and_recovers_through_norma
         assert cancel is controller._speech_cpp_cancel_event
         return {
             "status": "available",
-            "version": "0.10.1",
+            "version": "0.20.0",
             "source": "managed",
             "install_allowed": False,
         }
 
     monkeypatch.setattr(macos_app, "_speech_cpp_runtime_status", probe)
-    controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.0-GGUF"
+    controller._configured_model_token = lambda: "haas:sakasegawa/Haas-ja-v1.5-GGUF"
     controller._start_daemon_if_ready = lambda **_kwargs: effects.append("normal start")
     controller._start_speech_cpp_install()
     workers[0].target(*workers[0].args)

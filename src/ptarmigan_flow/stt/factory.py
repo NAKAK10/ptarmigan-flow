@@ -65,12 +65,14 @@ def create_stt_backend(
         language = str(getattr(config, "language", "en"))
         validate_stt_language(model_token, language)
         audio_cfg = getattr(config, "audio", None)
+        haas_cfg = getattr(stt_cfg, "haas", None)
         return HaasSTTBackend(
             HaasBackendSettings(
                 model_id=model_id,
                 language=language,
                 device=str(getattr(getattr(config, "model", None), "device", "auto")),
                 trailing_silence_seconds=float(getattr(audio_cfg, "trailing_silence_seconds", 1.0)),
+                transcript_mode=str(getattr(haas_cfg, "transcript_mode", "intended")),
             ),
             post_processor=processor,
         )

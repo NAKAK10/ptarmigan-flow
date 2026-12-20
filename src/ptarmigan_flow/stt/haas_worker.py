@@ -120,8 +120,8 @@ class WorkerStream:
             or defaults.get("language") != language
             or not isinstance(model, dict)
             or model.get("task") != "recognition"
-            or model.get("name") != "Haas-ja-v1.0"
-            or model.get("weight_type") != "Q4_K"
+            or model.get("name") != "Haas-ja-v1.5"
+            or model.get("weight_type") != "Q8_0"
             or model.get("sample_rate") != 16000
         ):
             raise WorkerError("protocol_failure")
@@ -136,7 +136,9 @@ class WorkerStream:
         self._check_drained()
         self._bytes_read = 0
 
-    def transcribe(self, pcm: memoryview, *, request_id: str, deadline: float) -> str:
+    def transcribe(
+        self, pcm: memoryview, *, request_id: str, deadline: float, transcript_mode: str
+    ) -> str:
         for seq, offset in enumerate(range(0, len(pcm), _CHUNK_BYTES)):
             self._send(
                 {
@@ -147,7 +149,15 @@ class WorkerStream:
                 },
                 deadline,
             )
-        self._send({"type": "transcribe", "id": request_id, "sample_rate": 16000}, deadline)
+        self._send(
+            {
+                "type": "transcribe",
+                "id": request_id,
+                "sample_rate": 16000,
+                "transcript_mode": transcript_mode,
+            },
+            deadline,
+        )
         while True:
             message = self._receive(deadline)
             if message.get("id") != request_id:

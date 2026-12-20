@@ -9,13 +9,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "speech_cpp_missing": "speech.cpp is missing. Install the runtime to use Haas.",
         "speech_cpp_old": "speech.cpp is too old. A newer runtime is required for Haas.",
         "speech_cpp_available": "speech.cpp runtime available",
-        "speech_cpp_downloading": "Downloading speech.cpp 0.10.1…",
+        "speech_cpp_downloading": "Downloading speech.cpp 0.20.0…",
         "speech_cpp_verifying": "Verifying speech.cpp…",
         "speech_cpp_installing": "Installing speech.cpp…",
         "speech_cpp_failed": "speech.cpp installation or check failed.",
         "speech_cpp_unsupported": (
             "Automatic installation requires Apple Silicon (including Rosetta). On Intel, "
-            "install speech.cpp >=0.9.4 externally and set PTARMIGAN_FLOW_SPEECH_CPP_PATH "
+            "install speech.cpp >=0.20.0 externally and set PTARMIGAN_FLOW_SPEECH_CPP_PATH "
             "to the executable."
         ),
         "speech_cpp_override_invalid": ("The explicit speech.cpp override is invalid or unusable."),
@@ -28,7 +28,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "external runtime, check its permissions and version."
         ),
         "speech_cpp_start_failed": "Could not start installation. Reopen Settings and retry.",
-        "speech_cpp_install": "Install speech.cpp 0.10.1",
+        "speech_cpp_install": "Install speech.cpp 0.20.0",
         "speech_cpp_retry": "Retry speech.cpp installation",
         "accessibility_body": (
             "Allow PtarmiganFlow to control the active text field for voice input output."
@@ -218,6 +218,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_hotkey_label": "Hotkey",
         "settings_language_help": "Sets the language used to transcribe your speech.",
         "settings_language_label": "Language",
+        "settings_transcript_mode_label": "Filler handling (Haas v1.5)",
+        "settings_transcript_mode_intended": "Remove fillers (intended)",
+        "settings_transcript_mode_verbatim": "Keep as spoken (verbatim)",
+        "settings_transcript_mode_help": (
+            "Applies only to Haas-ja-v1.5. Intended (default) removes fillers and restarts. "
+            "Verbatim keeps them as spoken."
+        ),
         "settings_llm_base_url_label": "Base URL",
         "settings_llm_cli_model_label": "CLI model",
         "settings_llm_cli_model_help": (
@@ -319,13 +326,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         ),
         "speech_cpp_old": ("speech.cpp が古すぎます。Haas を使うには新しいランタイムが必要です。"),
         "speech_cpp_available": "speech.cpp ランタイムが利用可能です",
-        "speech_cpp_downloading": "speech.cpp 0.10.1 をダウンロード中…",
+        "speech_cpp_downloading": "speech.cpp 0.20.0 をダウンロード中…",
         "speech_cpp_verifying": "speech.cpp を検証中…",
         "speech_cpp_installing": "speech.cpp をインストール中…",
         "speech_cpp_failed": ("speech.cpp のインストールまたは確認に失敗しました。"),
         "speech_cpp_unsupported": (
             "自動インストールには Apple Silicon（Rosetta "
-            "を含む）が必要です。Intel では speech.cpp >=0.9.4 "
+            "を含む）が必要です。Intel では speech.cpp >=0.20.0 "
             "を別途インストールし、PTARMIGAN_FLOW_SPEECH_CPP_PATH "
             "に実行ファイルを指定してください。"
         ),
@@ -345,7 +352,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "speech_cpp_start_failed": (
             "インストールを開始できませんでした。設定を開き直して再試行してください。"
         ),
-        "speech_cpp_install": "speech.cpp 0.10.1 をインストール",
+        "speech_cpp_install": "speech.cpp 0.20.0 をインストール",
         "speech_cpp_retry": "speech.cpp のインストールを再試行",
         "accessibility_body": (
             "音声入力の結果を入力するため、PtarmiganFlow が"
@@ -541,6 +548,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_hotkey_label": "ホットキー",
         "settings_language_help": "音声認識に使う言語を設定します。",
         "settings_language_label": "言語",
+        "settings_transcript_mode_label": "フィラー処理（Haas v1.5）",
+        "settings_transcript_mode_intended": "フィラーを除く（intended）",
+        "settings_transcript_mode_verbatim": "発話どおり残す（verbatim）",
+        "settings_transcript_mode_help": (
+            "Haas-ja-v1.5 専用です。intended はフィラーや言い直しを除いて読みやすくします（既定）。"
+            "verbatim は発話どおりに残します。"
+        ),
         "settings_llm_base_url_label": "Base URL",
         "settings_llm_cli_model_label": "CLI モデル",
         "settings_llm_cli_model_help": (
@@ -636,13 +650,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "speech_cpp_missing": "缺少 speech.cpp。请安装运行时以使用 Haas。",
         "speech_cpp_old": ("speech.cpp 版本过旧。Haas 需要更新的运行时。"),
         "speech_cpp_available": "speech.cpp 运行时可用",
-        "speech_cpp_downloading": "正在下载 speech.cpp 0.10.1…",
+        "speech_cpp_downloading": "正在下载 speech.cpp 0.20.0…",
         "speech_cpp_verifying": "正在验证 speech.cpp…",
         "speech_cpp_installing": "正在安装 speech.cpp…",
         "speech_cpp_failed": "speech.cpp 安装或检查失败。",
         "speech_cpp_unsupported": (
             "自动安装需要 Apple Silicon（包括 Rosetta）。Intel Mac "
-            "请自行安装 speech.cpp >=0.9.4，并将 PTARMIGAN_FLOW_SPEECH_CPP_PATH "
+            "请自行安装 speech.cpp >=0.20.0，并将 PTARMIGAN_FLOW_SPEECH_CPP_PATH "
             "设为可执行文件路径。"
         ),
         "speech_cpp_override_invalid": ("显式指定的 speech.cpp 路径无效或无法运行。"),
@@ -655,7 +669,7 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
             "请检查网络连接和可用磁盘空间后重试。如外部运行时无法运行，请检查其权限和版本。"
         ),
         "speech_cpp_start_failed": "无法开始安装。请重新打开设置后重试。",
-        "speech_cpp_install": "安装 speech.cpp 0.10.1",
+        "speech_cpp_install": "安装 speech.cpp 0.20.0",
         "speech_cpp_retry": "重试安装 speech.cpp",
         "accessibility_body": "允许 PtarmiganFlow 控制当前文本字段以输入语音输入结果。",
         "accessibility_title": "辅助功能访问权限",
@@ -813,6 +827,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_hotkey_label": "热键",
         "settings_language_help": "设置用于语音转写的语言。",
         "settings_language_label": "语言",
+        "settings_transcript_mode_label": "填充词处理（Haas v1.5）",
+        "settings_transcript_mode_intended": "去除填充词（intended）",
+        "settings_transcript_mode_verbatim": "按原话保留（verbatim）",
+        "settings_transcript_mode_help": (
+            "仅适用于 Haas-ja-v1.5。intended（默认）会去除填充词和说到一半重新说的内容，"
+            "让文本更易读。verbatim 会按原话保留这些内容。"
+        ),
         "settings_llm_base_url_label": "Base URL",
         "settings_llm_cli_model_label": "CLI 模型",
         "settings_llm_cli_model_help": "在隔离设置下运行时，留空会使用 CLI 内置的默认模型。",

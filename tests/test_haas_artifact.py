@@ -9,35 +9,35 @@ import pytest
 
 from ptarmigan_flow.stt import haas_artifact, haas_runtime
 from ptarmigan_flow.stt.haas_artifact import (
+    HAAS_MODEL_ARTIFACT,
     HAAS_MODEL_ID,
     HAAS_MODEL_TOKEN,
-    HAAS_Q4_K_ARTIFACT,
     huggingface_hub_cache,
 )
 
 
 def test_pinned_artifact_identity() -> None:
-    assert HAAS_MODEL_ID == "sakasegawa/Haas-ja-v1.0-GGUF"
-    assert HAAS_MODEL_TOKEN == "haas:sakasegawa/Haas-ja-v1.0-GGUF"
-    assert HAAS_Q4_K_ARTIFACT.repo_id == HAAS_MODEL_ID
-    assert HAAS_Q4_K_ARTIFACT.revision == "25c400baaa9c002df8feffc140804e84228f069b"
-    assert HAAS_Q4_K_ARTIFACT.filename == "Haas-616M-ja-v1.0-Q4_K.gguf"
-    assert HAAS_Q4_K_ARTIFACT.size_bytes == 351901216
-    assert HAAS_Q4_K_ARTIFACT.sha256 == (
-        "d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f"
+    assert HAAS_MODEL_ID == "sakasegawa/Haas-ja-v1.5-GGUF"
+    assert HAAS_MODEL_TOKEN == "haas:sakasegawa/Haas-ja-v1.5-GGUF"
+    assert HAAS_MODEL_ARTIFACT.repo_id == HAAS_MODEL_ID
+    assert HAAS_MODEL_ARTIFACT.revision == "ddee7137f2df76c246607664c136d2a29aba30a2"
+    assert HAAS_MODEL_ARTIFACT.filename == "Haas-629M-ja-v1.5-Q8_0.gguf"
+    assert HAAS_MODEL_ARTIFACT.size_bytes == 683840800
+    assert HAAS_MODEL_ARTIFACT.sha256 == (
+        "33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b"
     )
 
 
 @pytest.fixture
 def artifact():
-    return replace(HAAS_Q4_K_ARTIFACT, size_bytes=4, sha256=hashlib.sha256(b"gguf").hexdigest())
+    return replace(HAAS_MODEL_ARTIFACT, size_bytes=4, sha256=hashlib.sha256(b"gguf").hexdigest())
 
 
 def test_cache_requires_exact_revision_filename_and_size(tmp_path, artifact) -> None:
     expected = artifact.cached_path(tmp_path)
     assert expected == (
         tmp_path
-        / "models--sakasegawa--Haas-ja-v1.0-GGUF"
+        / "models--sakasegawa--Haas-ja-v1.5-GGUF"
         / "snapshots"
         / artifact.revision
         / artifact.filename
@@ -45,7 +45,7 @@ def test_cache_requires_exact_revision_filename_and_size(tmp_path, artifact) -> 
     assert not artifact.is_cached(tmp_path)
     expected.parent.mkdir(parents=True)
     (expected.parent / "README.md").write_text("ready?")
-    (expected.parent / "Haas-616M-ja-v1.0-Q8_0.gguf").write_bytes(b"gguf")
+    (expected.parent / "Haas-629M-ja-v1.5-F16.gguf").write_bytes(b"gguf")
     old = expected.parent.parent / "old-revision" / artifact.filename
     old.parent.mkdir()
     old.write_bytes(b"gguf")

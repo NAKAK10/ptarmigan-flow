@@ -63,7 +63,7 @@ class Response(io.BytesIO):
 
 
 class Process:
-    output = b"speech.cpp 0.10.1, C API 4.0\n"
+    output = b"speech.cpp 0.20.0, C API 4.8\n"
 
     def __init__(self, argv, *, stdout, stderr, **kwargs):
         assert argv[1:] == ["--version"]
@@ -146,20 +146,20 @@ def assert_preserved(path):
 
 
 def test_pinned_identity_and_path(tmp_path):
-    assert installer._VERSION == "0.10.1"
+    assert installer._VERSION == "0.20.0"
     assert installer._ASSET_URL == (
-        "https://github.com/nyosegawa/speech.cpp/releases/download/v0.10.1/"
-        "speech-0.10.1-macos-arm64-metal.zip"
+        "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.0/"
+        "speech-0.20.0-macos-arm64-metal.zip"
     )
     assert installer._ARCHIVE_SHA256 == (
-        "ff24f6f58c9d2dedb01caa88ba043ae845c76eff228e4cbfae5de749174404c1"
+        "51a42cc2b0ad5e084de9f82d9d382af9b777bfeb4f7f058c7fcbc1607940be3a"
     )
-    assert installer._ARCHIVE_BYTES == 6087757
-    assert installer._EXECUTABLE_BYTES == 11588712
+    assert installer._ARCHIVE_BYTES == 6974720
+    assert installer._EXECUTABLE_BYTES == 12723064
     assert installer.managed_speech_cpp_path() == (
         tmp_path
         / "Library/Application Support/ptarmigan-flow/runtimes/speech.cpp"
-        / "0.10.1/macos-arm64-metal/speech"
+        / "0.20.0/macos-arm64-metal/speech"
     )
     assert list(tmp_path.iterdir()) == []
 
@@ -346,7 +346,7 @@ def test_macho_validation_before_execute(release, monkeypatch, header):
 
 @pytest.mark.parametrize(
     "output",
-    [b"speech.cpp 0.10.0, C API 4.0", b"speech.cpp 0.10.2, C API 4.0", b"other program", b"\xff"],
+    [b"speech.cpp 0.19.9, C API 4.7", b"speech.cpp 0.20.1, C API 4.8", b"other program", b"\xff"],
 )
 def test_probe_requires_exact_version(release, monkeypatch, output):
     monkeypatch.setattr(Process, "output", output)

@@ -91,6 +91,21 @@ class VLLMStartupPreset(StrEnum):
     FASTEST = "fastest"
 
 
+class HaasTranscriptMode(StrEnum):
+    """Transcript styles supported by Haas-ja-v1.5."""
+
+    VERBATIM = "verbatim"
+    INTENDED = "intended"
+
+
+def normalize_haas_transcript_mode(value: str) -> str:
+    """Validate a Haas runtime option and return its canonical string."""
+    mode = value.strip().lower() if isinstance(value, str) else ""
+    if mode not in tuple(HaasTranscriptMode):
+        raise ValueError("Haas transcript_mode must be one of: intended, verbatim")
+    return mode
+
+
 class HotkeyConfig(BaseModel):
     """Hotkey configuration."""
 
@@ -135,12 +150,19 @@ class SttVLLMConfig(BaseModel):
     startup_preset: VLLMStartupPreset = VLLMStartupPreset.OFF
 
 
+class SttHaasConfig(BaseModel):
+    """Haas-specific STT configuration."""
+
+    transcript_mode: HaasTranscriptMode = HaasTranscriptMode.INTENDED
+
+
 class SttConfig(BaseModel):
     """Speech-to-text backend configuration."""
 
     model: str = "moonshine:tiny"
     idle_shutdown_seconds: float = 30.0
     vllm: SttVLLMConfig = Field(default_factory=SttVLLMConfig)
+    haas: SttHaasConfig = Field(default_factory=SttHaasConfig)
 
 
 class OutputConfig(BaseModel):
@@ -360,6 +382,7 @@ def _dump_toml(data: dict[str, Any]) -> str:
         audio_cfg = data["audio"]
         stt_cfg = data["stt"]
         stt_vllm_cfg = stt_cfg.get("vllm", {})
+        haas_mode = stt_cfg.get("haas", {}).get("transcript_mode", HaasTranscriptMode.INTENDED)
         runtime_cfg = data["runtime"]
         runtime_ui_enabled = str(runtime_cfg.get("ui_enabled", True)).lower()
         runtime_indicator_enabled = str(runtime_cfg.get("activity_indicator_enabled", True)).lower()
@@ -390,6 +413,8 @@ def _dump_toml(data: dict[str, Any]) -> str:
             f"idle_shutdown_seconds = {stt_cfg.get('idle_shutdown_seconds', 30.0)}\n\n"
             "[stt.vllm]\n"
             f'startup_preset = "{stt_vllm_cfg.get("startup_preset", "off")}"\n\n'
+            "[stt.haas]\n"
+            f'transcript_mode = "{haas_mode}"\n\n'
             "[model]\n"
             f'device = "{data["model"]["device"]}"\n\n'
             "[output]\n"

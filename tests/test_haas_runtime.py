@@ -73,9 +73,9 @@ def test_gui_fallback_order_without_shell_path(index, tmp_path, monkeypatch) -> 
     assert runtime.find_speech_executable() == (candidates[index] if index is not None else None)
 
 
-@pytest.mark.parametrize("version", ["0.9.4", "0.9.10", "0.10.0", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.20.0", "0.20.1", "0.100.0", "1.0.0"])
 def test_version_accepts_minimum_and_compares_numerically(version) -> None:
-    assert runtime.parse_speech_version(f"speech.cpp {version}, C API 3.7\n") == tuple(
+    assert runtime.parse_speech_version(f"speech.cpp {version}, C API 4.8\n") == tuple(
         int(part) for part in version.split(".")
     )
 
@@ -83,13 +83,13 @@ def test_version_accepts_minimum_and_compares_numerically(version) -> None:
 @pytest.mark.parametrize(
     "banner",
     [
-        "speech.cpp 0.9.3, C API 3.7",
+        "speech.cpp 0.19.9, C API 4.7",
         "speech.cpp 0.8.99, C API 3.7",
         "speech 9.0.0",
-        "0.9.4",
+        "0.20.0",
         "",
-        "speech.cpp 0.9.4-dev, C API 3.7",
-        "speech.cpp 0.9.4, C API 3.7\nextra output",
+        "speech.cpp 0.20.0-dev, C API 4.8",
+        "speech.cpp 0.20.0, C API 4.8\nextra output",
     ],
 )
 def test_version_rejects_old_or_unrecognized_banners(banner) -> None:
@@ -151,8 +151,8 @@ def test_run_uses_safe_argv_separate_logs_and_finite_wait(monkeypatch) -> None:
 
 
 def test_version_probe_is_bounded(monkeypatch) -> None:
-    processes = _install_process(monkeypatch, output=b"speech.cpp 0.9.4, C API 3.7\n")
-    assert runtime.SpeechCppRuntime().check_version(generation=0) == (0, 9, 4)
+    processes = _install_process(monkeypatch, output=b"speech.cpp 0.20.0, C API 4.8\n")
+    assert runtime.SpeechCppRuntime().check_version(generation=0) == (0, 20, 0)
     assert processes[0].argv == ["/custom/speech", "--version"]
     assert processes[0].waits[0] == 5
 

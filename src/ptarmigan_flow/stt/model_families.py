@@ -28,7 +28,7 @@ def validate_stt_language(model: str, language: str) -> None:
             raise ValueError("Kanaria is Japanese-only. Set language='ja' before selecting it.")
     elif prefix == "haas":
         if model_id.strip() != HAAS_HF_MODEL_ID:
-            raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q4_K)")
+            raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q8_0)")
         if language.strip().lower() not in {"ja", "auto"}:
             raise ValueError(
                 "Haas is Japanese-only; select Japanese in Settings or set language='ja' "
@@ -82,7 +82,7 @@ def resolve_runtime_model_id(
     normalized_prefix = prefix.strip().lower()
     normalized_model_id = model_id.strip()
     if normalized_prefix == "haas" and normalized_model_id != HAAS_HF_MODEL_ID:
-        raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q4_K)")
+        raise ValueError(f"Haas supports only haas:{HAAS_HF_MODEL_ID} (Q8_0)")
     if normalized_prefix == "kanaria" and normalized_model_id != KANARIA_MODEL_ID:
         raise ValueError(f"Kanaria supports only {KANARIA_MODEL_TOKEN} (INT8)")
     if normalized_prefix == "voxtral" and macos_arm64:

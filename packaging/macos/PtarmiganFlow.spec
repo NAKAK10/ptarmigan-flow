@@ -109,6 +109,7 @@ REQUIRED_APP_MODULES = (
     "ptarmigan_flow.daemon",
     "ptarmigan_flow.stt.haas",
     "ptarmigan_flow.stt.haas_artifact",
+    "ptarmigan_flow.stt.haas_live",
     "ptarmigan_flow.stt.haas_runtime",
     "ptarmigan_flow.stt.speech_cpp_installer",
 )

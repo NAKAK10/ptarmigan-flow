@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from ptarmigan_flow.config import (
     AppConfig,
+    HaasTranscriptMode,
     LLMCorrectionConfig,
     VLLMStartupPreset,
     load_config,
@@ -25,6 +26,7 @@ def test_write_example_and_load_config(tmp_path: Path) -> None:
     assert loaded.stt.model == "moonshine:tiny"
     assert loaded.stt.idle_shutdown_seconds == 30.0
     assert loaded.stt.vllm.startup_preset.value == "off"
+    assert loaded.stt.haas.transcript_mode is HaasTranscriptMode.INTENDED
     assert loaded.audio.release_tail_seconds == 0.25
     assert loaded.audio.hotkey_release_reconcile_seconds == 0.25
     assert loaded.audio.hotkey_idle_reconcile_seconds == 1.0
@@ -168,6 +170,32 @@ def test_write_config_round_trips_vllm_startup_preset(tmp_path: Path) -> None:
     loaded = load_config(cfg_path)
     assert loaded.stt.model == "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602"
     assert loaded.stt.vllm.startup_preset == VLLMStartupPreset.BALANCED
+
+
+@pytest.mark.parametrize("fallback_writer", [False, True])
+def test_haas_transcript_mode_defaults_for_legacy_config_and_round_trips(
+    tmp_path: Path, monkeypatch, fallback_writer: bool
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('[stt]\nmodel = "moonshine:tiny"\n', encoding="utf-8")
+    config = load_config(cfg_path)
+    assert config.stt.haas.transcript_mode is HaasTranscriptMode.INTENDED
+
+    config.stt.haas.transcript_mode = HaasTranscriptMode.VERBATIM
+    if fallback_writer:
+        monkeypatch.setitem(sys.modules, "tomli_w", None)
+    write_config(cfg_path, config)
+
+    assert '[stt.haas]\ntranscript_mode = "verbatim"' in cfg_path.read_text(encoding="utf-8")
+    assert load_config(cfg_path).stt.haas.transcript_mode is HaasTranscriptMode.VERBATIM
+
+
+def test_load_config_rejects_invalid_haas_transcript_mode(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('[stt.haas]\ntranscript_mode = "clean"\n', encoding="utf-8")
+
+    with pytest.raises(ValidationError, match=r"stt\.haas\.transcript_mode"):
+        load_config(cfg_path)
 
 
 def test_write_config_round_trips_llm_glossary_and_think(tmp_path: Path) -> None:

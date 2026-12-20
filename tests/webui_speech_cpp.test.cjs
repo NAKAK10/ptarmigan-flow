@@ -112,8 +112,8 @@ test('progress stages are accessible and model availability remains independent'
   const markup = h.run('renderSpeechCpp()');
   assert.match(markup, /role="status" aria-live="polite" aria-atomic="true"/);
   assert.equal(h.run('state.models[0].downloaded'), true);
-  h.push({status:'available', version:'0.10.1', source:'managed', install_allowed:false, operation_id:2});
-  assert.match(h.status.textContent, /Runtime available \(0.10.1\)/);
+  h.push({status:'available', version:'0.20.0', source:'managed', install_allowed:false, operation_id:2});
+  assert.match(h.status.textContent, /Runtime available \(0\.20\.0\)/);
   assert.equal(h.progress.innerHTML, '');
   assert.equal(h.action.innerHTML, '');
 });
@@ -151,7 +151,7 @@ test('bridge rejection or failed start allows retry', async () => {
 test('old responses/events/snapshots cannot overwrite a completed or newer operation', async () => {
   const h = setup();
   const installing = h.click();
-  h.push({status:'available', version:'0.10.1', install_allowed:false, operation_id:2});
+  h.push({status:'available', version:'0.20.0', install_allowed:false, operation_id:2});
   // Native completion may arrive before the bridge start response.
   assert.match(h.status.textContent, /Runtime available/);
   h.push({status:'installing', phase:'downloading', operation_id:2});
@@ -168,7 +168,7 @@ test('old responses/events/snapshots cannot overwrite a completed or newer opera
 test('late bridge rejection cannot overwrite native completion', async () => {
   const h = setup();
   const installing = h.click();
-  h.push({status:'available', version:'0.10.1', operation_id:2});
+  h.push({status:'available', version:'0.20.0', operation_id:2});
   h.reply(0, null, 'late rejection');
   await installing;
   assert.equal(h.run('speechCppStatus.status'), 'available');
@@ -189,7 +189,7 @@ test('drafts, model selection, dictionary and focused form nodes survive all lif
     {status:'installing', phase:'downloading', operation_id:2},
     {status:'failed', message:'network', install_allowed:true, operation_id:2},
     {status:'installing', phase:'verifying', operation_id:3},
-    {status:'available', version:'0.10.1', operation_id:3},
+    {status:'available', version:'0.20.0', operation_id:3},
   ]) h.push(payload);
   h.run(`window.app.dispatch({event:'daemonState', payload:{...state, speech_cpp:{status:'installing',operation_id:3}, daemon_running:true}});`);
   assert.equal(h.run('JSON.stringify(settingsDraft)'), draft);

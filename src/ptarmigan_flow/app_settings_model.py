@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ptarmigan_flow.config import (
+    HaasTranscriptMode,
     OutputMode,
     ensure_config_exists,
     load_config,
@@ -57,6 +58,7 @@ class AppSettingsModel:
     output_mode: str
     recording_start_sound: bool | None = None
     recording_start_sound_volume: float | None = None
+    transcript_mode: str | None = None
 
     @classmethod
     def load(cls, config_path: Path) -> AppSettingsModel:
@@ -70,11 +72,13 @@ class AppSettingsModel:
             output_mode=_value(config.output.mode),
             recording_start_sound=config.audio.recording_start_sound,
             recording_start_sound_volume=config.audio.recording_start_sound_volume,
+            transcript_mode=config.stt.haas.transcript_mode.value,
         )
 
-    def validate(self) -> list[str]:
+    def validate(self, *, available_models: set[str] | None = None) -> list[str]:
         """Return invalid field names, or an empty list when the form can be saved."""
-        available_models = {entry.token for entry in available_model_entries()}
+        if available_models is None:
+            available_models = {entry.token for entry in available_model_entries()}
         errors: list[str] = []
         if self.model not in available_models:
             errors.append("model")
@@ -84,6 +88,10 @@ class AppSettingsModel:
             errors.append("hotkey")
         if self.output_mode not in SUPPORTED_OUTPUT_MODES:
             errors.append("output_mode")
+        if self.transcript_mode is not None and self.transcript_mode not in tuple(
+            HaasTranscriptMode
+        ):
+            errors.append("transcript_mode")
         if self.recording_start_sound_volume is not None:
             try:
                 validate_recording_start_sound_volume(self.recording_start_sound_volume)
@@ -102,6 +110,8 @@ class AppSettingsModel:
         ensure_config_exists(config_path)
         config = load_config(config_path)
         config.stt.model = self.model
+        if self.transcript_mode is not None:
+            config.stt.haas.transcript_mode = HaasTranscriptMode(self.transcript_mode)
         config.language = self.language
         config.hotkey.key = self.hotkey
         config.output.mode = OutputMode(self.output_mode)

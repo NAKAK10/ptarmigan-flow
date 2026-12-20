@@ -5,8 +5,9 @@ import argparse
 import pytest
 
 import ptarmigan_flow.presentation.cli.commands as commands
-from ptarmigan_flow.config import VLLMStartupPreset, load_config, write_config
+from ptarmigan_flow.config import HaasTranscriptMode, VLLMStartupPreset, load_config, write_config
 from ptarmigan_flow.presentation.cli.parser import build_parser
+from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_TOKEN
 
 
 def _install_input_sequence(monkeypatch, responses: list[str]) -> None:
@@ -115,6 +116,7 @@ def test_cmd_config_stt_always_prompts_vllm_preset_for_non_vllm_model(
     assert loaded.stt.model == "moonshine:base"
     assert loaded.stt.vllm.startup_preset == VLLMStartupPreset.OFF
     assert "Used only when stt.model is vllm:..." in captured.out
+    assert "stt.haas.transcript_mode" not in captured.out
 
 
 def test_cmd_config_stt_prompts_vllm_preset_when_needed(tmp_path, monkeypatch) -> None:
@@ -133,6 +135,25 @@ def test_cmd_config_stt_prompts_vllm_preset_when_needed(tmp_path, monkeypatch) -
     assert loaded.stt.model == "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602"
     assert loaded.stt.idle_shutdown_seconds == 45.0
     assert loaded.stt.vllm.startup_preset == VLLMStartupPreset.BALANCED
+
+
+def test_cmd_config_stt_prompts_for_transcript_mode_after_selecting_haas(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('language = "ja"\n', encoding="utf-8")
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
+    _install_input_sequence(monkeypatch, [HAAS_MODEL_TOKEN, "", "", "2"])
+
+    result = commands.cmd_config(argparse.Namespace(config=str(cfg_path), config_target="stt"))
+
+    assert result == 0
+    loaded = load_config(cfg_path)
+    assert loaded.stt.model == HAAS_MODEL_TOKEN
+    assert loaded.stt.haas.transcript_mode is HaasTranscriptMode.VERBATIM
+    output = capsys.readouterr().out
+    assert "stt.haas.transcript_mode" in output
+    assert "Default: intended." in output
 
 
 def test_cmd_config_text_updates_text_settings(tmp_path, monkeypatch) -> None:

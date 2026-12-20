@@ -27,14 +27,14 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO
 
-_VERSION = "0.10.1"
+_VERSION = "0.20.0"
 _ASSET_URL = (
-    "https://github.com/nyosegawa/speech.cpp/releases/download/v0.10.1/"
-    "speech-0.10.1-macos-arm64-metal.zip"
+    "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.0/"
+    "speech-0.20.0-macos-arm64-metal.zip"
 )
-_ARCHIVE_SHA256 = "ff24f6f58c9d2dedb01caa88ba043ae845c76eff228e4cbfae5de749174404c1"
-_ARCHIVE_BYTES = 6087757
-_EXECUTABLE_BYTES = 11588712
+_ARCHIVE_SHA256 = "51a42cc2b0ad5e084de9f82d9d382af9b777bfeb4f7f058c7fcbc1607940be3a"
+_ARCHIVE_BYTES = 6974720
+_EXECUTABLE_BYTES = 12723064
 _MAX_MEMBERS = 16
 _MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
@@ -404,8 +404,8 @@ def _probe(executable: Path, cancel_event: threading.Event, deadline: float) -> 
             timeout_seconds=min(_PROBE_TIMEOUT_SECONDS, deadline - time.monotonic()),
             cancel_event=cancel_event,
         )
-        if parse_speech_version(output) != (0, 10, 1):
-            raise SpeechCppInstallError("Downloaded speech.cpp version is not exactly 0.10.1.")
+        if parse_speech_version(output) != (0, 20, 0):
+            raise SpeechCppInstallError("Downloaded speech.cpp version is not exactly 0.20.0.")
     finally:
         runner.close()
     _check(cancel_event, deadline)

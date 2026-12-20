@@ -491,7 +491,8 @@ function glossaryText(settings) {
 }
 
 const settingsFields = [
-  "model", "language", "hotkey", "output_mode", "recording_start_sound", "recording_start_sound_volume",
+  "model", "language", "transcript_mode", "hotkey", "output_mode", "recording_start_sound",
+  "recording_start_sound_volume",
 ];
 
 function recordingStartSoundVolumePercent(settings) {
@@ -506,6 +507,7 @@ function updateRecordingStartSoundVolumeLabel(input) {
 
 function settingsValues() {
   const settings = { ...state.settings, llm_correction: { ...state.settings?.llm_correction } };
+  settings.transcript_mode ??= "intended";
   for (const [key, value] of Object.entries(settingsDraft)) {
     const target = key.startsWith("llm_") ? settings.llm_correction : settings;
     const field = key.startsWith("llm_") ? key.slice(4) : key;
@@ -611,6 +613,16 @@ function renderSettings() {
             ...(settings.model?.startsWith("haas:") || settings.language === "auto" ? [["auto", t("language_auto")]] : []),
           ],
           "settings_language_help",
+        )}
+        ${selectRow(
+          "transcript_mode",
+          "settings_transcript_mode_label",
+          settings.transcript_mode ?? "intended",
+          [
+            ["intended", t("settings_transcript_mode_intended")],
+            ["verbatim", t("settings_transcript_mode_verbatim")],
+          ],
+          "settings_transcript_mode_help",
         )}
         <div class="form-row">
           <label>${escapeHtml(t("settings_hotkey_label"))}</label>
@@ -1094,6 +1106,7 @@ function settingsPayload(modelOverride = null) {
   return {
     model: modelOverride || settings.model,
     language: document.getElementById("language")?.value ?? settings.language,
+    transcript_mode: document.getElementById("transcript_mode")?.value ?? settings.transcript_mode ?? "intended",
     hotkey: document.getElementById("hotkey")?.dataset.hotkeyValue ?? settings.hotkey,
     output_mode: document.getElementById("output_mode")?.value ?? settings.output_mode,
     recording_start_sound: recordingStartSound
@@ -1161,7 +1174,7 @@ function saveState(scope) {
 
 function settingsHaveChanges() {
   const current = settingsValues();
-  const saved = state.settings;
+  const saved = { ...state.settings, transcript_mode: state.settings.transcript_mode ?? "intended" };
   const llm = current.llm_correction;
   const providerFields = usesAgentCLI(llm.provider) ? cliLLMFields : httpLLMFields;
   return settingsFields.some(key => current[key] !== saved[key]) ||
@@ -1246,6 +1259,7 @@ function settingsValidationText(errors) {
   const labels = {
     model: "settings_model_label",
     language: "settings_language_label",
+    transcript_mode: "settings_transcript_mode_label",
     hotkey: "settings_hotkey_label",
     output_mode: "settings_output_mode_label",
     recording_start_sound: "settings_recording_start_sound_label",

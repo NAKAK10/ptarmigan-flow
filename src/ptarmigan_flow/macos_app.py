@@ -93,7 +93,7 @@ def _speech_cpp_runtime_status(cancel_event: threading.Event) -> dict[str, Any]:
         "install_supported": supported,
         "install_allowed": supported and not override,
         "source": "override" if override else None,
-        "target_version": "0.10.1",
+        "target_version": "0.20.0",
     }
     try:
         path = haas_runtime.find_speech_executable()
@@ -1114,7 +1114,7 @@ def _run_appkit_app() -> int:
                     "message": str(exc),
                     "install_allowed": install and not override,
                     "source": "override" if override else None,
-                    "target_version": "0.10.1",
+                    "target_version": "0.20.0",
                 }
             if not cancel.is_set():
                 self._send_speech_cpp_status(

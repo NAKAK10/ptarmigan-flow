@@ -64,7 +64,7 @@ def probe(monkeypatch):
     class Runtime:
         generation = 0
         closed = False
-        version = (0, 10, 1)
+        version = (0, 20, 0)
         error = None
 
         def __init__(self, *, executable):
@@ -97,12 +97,12 @@ def test_background_probe_missing_unsupported_and_available_sources(probe, monke
         )
         status = macos_app._speech_cpp_runtime_status(cancel)
         assert status["status"] == "available" and status["source"] == source
-        assert status["version"] == "0.10.1" and not status["install_allowed"]
+        assert status["version"] == "0.20.0" and not status["install_allowed"]
     assert runtime.closed
 
 
 @pytest.mark.parametrize(
-    "error,expected", [("speech.cpp 0.9.3 is too old", "old"), ("bad binary", "failed")]
+    "error,expected", [("speech.cpp 0.19.9 is too old", "old"), ("bad binary", "failed")]
 )
 def test_background_probe_old_or_failed_external_runtime_can_be_replaced(
     probe,
@@ -124,7 +124,7 @@ def test_background_probe_override_never_claims_managed_runtime_is_active(probe,
     monkeypatch.setattr(macos_app.haas_runtime, "find_speech_executable", lambda: Path("/override"))
     status = macos_app._speech_cpp_runtime_status(threading.Event())
     assert status["source"] == "override" and not status["install_allowed"]
-    runtime.error = "speech.cpp 0.9.3 is too old"
+    runtime.error = "speech.cpp 0.19.9 is too old"
     status = macos_app._speech_cpp_runtime_status(threading.Event())
     assert status["status"] == "override_invalid" and not status["install_allowed"]
 

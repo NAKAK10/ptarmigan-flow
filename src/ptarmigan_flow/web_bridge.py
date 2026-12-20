@@ -13,7 +13,6 @@ from ptarmigan_flow import app_relaunch, login_item, onboarding_strings, setup_s
 from ptarmigan_flow import onboarding_flow as onboarding_flow_module
 from ptarmigan_flow.app_settings_model import (
     SUPPORTED_HOTKEYS,
-    SUPPORTED_OUTPUT_MODES,
     AppSettingsModel,
     settings_language_error,
 )
@@ -22,6 +21,7 @@ from ptarmigan_flow.config import (
     CLI_LLM_TIMEOUT_MAX,
     CLI_LLM_TIMEOUT_MIN,
     READABLE_FORMAT_STYLES,
+    HaasTranscriptMode,
     LLMCorrectionMode,
     LLMProvider,
     OutputMode,
@@ -336,6 +336,11 @@ class WebBridgeDispatcher:
             hotkey=hotkey,
             output_mode=output_mode,
             recording_start_sound=payload.get("recording_start_sound"),
+            transcript_mode=(
+                str(payload["transcript_mode"]).strip().lower()
+                if "transcript_mode" in payload
+                else None
+            ),
         )
         errors = self._validate_settings(settings)
         if "recording_start_sound" in payload and not isinstance(
@@ -358,6 +363,8 @@ class WebBridgeDispatcher:
 
         config = self._load_config()
         config.stt.model = settings.model
+        if settings.transcript_mode is not None:
+            config.stt.haas.transcript_mode = HaasTranscriptMode(settings.transcript_mode)
         config.language = settings.language
         config.hotkey.key = settings.hotkey
         config.output.mode = OutputMode(settings.output_mode)
@@ -390,17 +397,9 @@ class WebBridgeDispatcher:
         return {"saved": True, "settings": _settings_payload(config)}
 
     def _validate_settings(self, settings: AppSettingsModel) -> list[str]:
-        available_models = {entry.token for entry in self.deps.available_model_entries()}
-        errors: list[str] = []
-        if settings.model not in available_models:
-            errors.append("model")
-        if settings_language_error(settings.model, settings.language):
-            errors.append("language")
-        if settings.hotkey not in SUPPORTED_HOTKEYS:
-            errors.append("hotkey")
-        if settings.output_mode not in SUPPORTED_OUTPUT_MODES:
-            errors.append("output_mode")
-        return errors
+        return settings.validate(
+            available_models={entry.token for entry in self.deps.available_model_entries()}
+        )
 
     def _list_models(self, _payload: dict[str, Any]) -> dict[str, Any]:
         return {"models": self._model_entries_payload()}
@@ -501,6 +500,7 @@ def _settings_payload(config) -> dict[str, Any]:
     return {
         "model": str(config.stt.model),
         "language": str(config.language),
+        "transcript_mode": str(config.stt.haas.transcript_mode),
         "hotkey": str(config.hotkey.key),
         "output_mode": str(getattr(config.output.mode, "value", config.output.mode)),
         "recording_start_sound": config.audio.recording_start_sound,

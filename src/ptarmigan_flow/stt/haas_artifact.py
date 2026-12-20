@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-HAAS_MODEL_ID = "sakasegawa/Haas-ja-v1.0-GGUF"
+HAAS_MODEL_ID = "sakasegawa/Haas-ja-v1.5-GGUF"
 HAAS_MODEL_TOKEN = f"haas:{HAAS_MODEL_ID}"
 
 
@@ -70,10 +70,10 @@ class HaasModelArtifact:
         return path
 
 
-HAAS_Q4_K_ARTIFACT = HaasModelArtifact(
+HAAS_MODEL_ARTIFACT = HaasModelArtifact(
     repo_id=HAAS_MODEL_ID,
-    revision="25c400baaa9c002df8feffc140804e84228f069b",
-    filename="Haas-616M-ja-v1.0-Q4_K.gguf",
-    size_bytes=351901216,
-    sha256="d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f",
+    revision="ddee7137f2df76c246607664c136d2a29aba30a2",
+    filename="Haas-629M-ja-v1.5-Q8_0.gguf",
+    size_bytes=683840800,
+    sha256="33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b",
 )

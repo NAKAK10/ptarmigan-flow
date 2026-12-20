@@ -606,7 +606,7 @@ def test_haas_gui_preflight_failure_is_visible_and_cleans_daemon(monkeypatch, tm
     daemon.config = AppConfig(language="ja", stt={"model": HAAS_MODEL_TOKEN})
 
     def preflight():
-        raise RuntimeError("speech.cpp version too old; install >=0.9.4")
+        raise RuntimeError("speech.cpp version too old; install >=0.20.0")
 
     daemon.transcriber.preflight_model = preflight
     monkeypatch.setattr(controller_module, "build_daemon_from_config", lambda *a, **k: daemon)

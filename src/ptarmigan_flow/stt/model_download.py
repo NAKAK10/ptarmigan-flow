@@ -11,7 +11,7 @@ from typing import Any
 from tqdm.auto import tqdm
 
 from ptarmigan_flow.stt.factory import parse_stt_model
-from ptarmigan_flow.stt.haas_artifact import HAAS_Q4_K_ARTIFACT
+from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_ARTIFACT
 from ptarmigan_flow.stt.kanaria_artifact import (
     KANARIA_FILES,
     KANARIA_MODEL_ID,
@@ -38,7 +38,7 @@ def resolve_download_repo_id(token: str) -> str | None:
     """Return the Hugging Face repo id to snapshot-download for an STT token."""
     prefix, model_id = parse_stt_model(token)
     if prefix == "haas":
-        return HAAS_Q4_K_ARTIFACT.repo_id
+        return HAAS_MODEL_ARTIFACT.repo_id
     if prefix == "kanaria":
         return KANARIA_MODEL_ID
     if prefix not in _SNAPSHOT_PREFIXES:
@@ -75,7 +75,7 @@ def is_model_downloaded(token: str) -> bool:
     """Return True when a model token is ready without running a snapshot download."""
     prefix, _model_id = parse_stt_model(token)
     if prefix == "haas":
-        return HAAS_Q4_K_ARTIFACT.is_cached()
+        return HAAS_MODEL_ARTIFACT.is_cached()
     if prefix == "kanaria":
         return kanaria_cached_snapshot() is not None
     repo_id = resolve_download_repo_id(token)
@@ -165,7 +165,7 @@ def _download_haas(
     *,
     hf_hub_download: Callable[..., str] | None,
 ) -> None:
-    artifact = HAAS_Q4_K_ARTIFACT
+    artifact = HAAS_MODEL_ARTIFACT
     cached = artifact.cached_path()
     force_download = cached.exists()
     if artifact.is_cached():

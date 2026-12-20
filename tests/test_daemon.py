@@ -1407,6 +1407,29 @@ def test_worker_uses_final_transcribe_once_when_emitted_prefix_exists(monkeypatc
     assert daemon.injector.injected == ["llo"]
 
 
+def test_realtime_backend_finalizes_with_no_emitted_prefix(monkeypatch) -> None:
+    monkeypatch.setattr(_FakeTranscriber, "supports_realtime_input", lambda _: True)
+    daemon = _build_daemon(monkeypatch)
+    audio = np.zeros((16, 1), dtype=np.float32)
+    calls = []
+
+    def transcribe(snapshot, sample_rate):
+        assert snapshot is audio
+        assert sample_rate == daemon.config.audio.sample_rate
+        calls.append("final")
+        return "hello"
+
+    def unexpected_stream(*args):
+        pytest.fail("Final transcription must finalize the realtime session")
+
+    daemon.transcriber.transcribe = transcribe
+    daemon.transcriber.transcribe_stream = unexpected_stream
+    daemon._transcribe_final_audio(daemon_module._QueuedAudio(audio=audio))
+
+    assert calls == ["final"]
+    assert daemon.injector.injected == ["hello"]
+
+
 def test_worker_skips_consecutive_duplicate_streaming_delta(monkeypatch) -> None:
     daemon = _build_daemon(monkeypatch)
     daemon._audio_queue.put(

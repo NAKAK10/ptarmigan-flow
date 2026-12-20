@@ -37,7 +37,7 @@ class FakeSpeech:
         self.wavs = []
         self.text = " 日 本 語 hello "
         self.reply = None
-        self.version = "speech.cpp 0.9.4, C API 3.7\n"
+        self.version = "speech.cpp 0.20.0, C API 4.8\n"
         self.code = 0
         self.timeout = False
         self.kills = 0
@@ -84,13 +84,13 @@ class FakeSpeech:
 def fixture_model(tmp_path, monkeypatch):
     data = b"small synthetic fixture, not a real GGUF"
     artifact = replace(
-        haas.HAAS_Q4_K_ARTIFACT,
+        haas.HAAS_MODEL_ARTIFACT,
         size_bytes=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
     )
     path = tmp_path / "model path;$(literal).gguf"
     path.write_bytes(data)
-    monkeypatch.setattr(haas, "HAAS_Q4_K_ARTIFACT", artifact)
+    monkeypatch.setattr(haas, "HAAS_MODEL_ARTIFACT", artifact)
     return path
 
 
@@ -140,13 +140,15 @@ def test_preflight_checks_runtime_artifact_and_inference_without_postprocessing(
     _assert_temps_removed(speech)
 
 
+@pytest.mark.parametrize("mode", ["intended", "verbatim"])
 def test_transcribe_safe_argv_pcm16_normalization_and_single_postprocessing(
     fixture_model,
     speech,
     monkeypatch,
+    mode,
 ) -> None:
     processor = CountingProcessor()
-    backend = _backend(fixture_model, processor=processor)
+    backend = _backend(fixture_model, processor=processor, transcript_mode=mode.upper())
     monkeypatch.setattr(haas.time, "monotonic", lambda: 123.0)
     audio = np.array([[2, 1], [-2, -1], [0.5, -0.5], [2, -1]], dtype=np.float32)
     assert backend.transcribe(audio, 48000) == "post:日本語 hello"
@@ -161,16 +163,19 @@ def test_transcribe_safe_argv_pcm16_normalization_and_single_postprocessing(
         "auto",
         "--language",
         "ja",
+        "--transcript-mode",
+        mode,
         str(speech.paths[-1]),
     ]
+    assert speech.calls[1][:-1] == speech.calls[-1][:-1]
     params, data = speech.wavs[-1]
     assert params.nchannels == 1 and params.sampwidth == 2 and params.framerate == 48000
     np.testing.assert_array_equal(np.frombuffer(data, dtype="<i2"), [32767, -32767, 0, 16383])
     assert backend.warm_state().last_activity_at_monotonic == 123.0
     assert not backend.warm_state().warmed
-    assert "quantization=Q4_K" in backend.backend_summary()
+    assert "quantization=Q8_0" in backend.backend_summary()
     assert "warmed=no" in backend.runtime_status()
-    assert not backend.supports_realtime_input()
+    assert backend.supports_realtime_input()
     assert backend.warmup_for_low_latency() is None
     assert backend.maybe_release_idle_resources() is None
     _assert_temps_removed(speech)
@@ -208,6 +213,13 @@ def test_unsupported_device_rejected_before_runtime_work(device, fixture_model, 
     assert speech.calls == []
 
 
+@pytest.mark.parametrize("mode", ["clean", "", None])
+def test_invalid_transcript_mode_rejected_before_runtime_work(fixture_model, speech, mode):
+    with pytest.raises(ValueError, match="transcript_mode must be one of: intended, verbatim"):
+        _backend(fixture_model, transcript_mode=mode)
+    assert speech.calls == []
+
+
 def test_trailing_silence_and_auto_language(fixture_model, speech) -> None:
     backend = HaasSTTBackend(
         HaasBackendSettings(language=" AUTO ", trailing_silence_seconds=0.25),
@@ -216,7 +228,9 @@ def test_trailing_silence_and_auto_language(fixture_model, speech) -> None:
     backend.transcribe(np.ones(160, dtype=np.float32), 16000)
     params, data = speech.wavs[-1]
     assert params.nframes == 160 + 4000
-    assert speech.calls[-1][-2] == "auto"
+    argv = speech.calls[-1]
+    assert argv[argv.index("--language") + 1] == "auto"
+    assert argv[argv.index("--transcript-mode") + 1] == "intended"
     np.testing.assert_array_equal(np.frombuffer(data, dtype="<i2")[160:], np.zeros(4000))
 
 
@@ -251,15 +265,15 @@ def test_empty_recognized_text_is_valid_and_skips_postprocessing(fixture_model, 
     processor = CountingProcessor()
     backend = _backend(fixture_model, processor=processor)
     speech.text = " \n "
-    assert list(backend.transcribe_stream(np.zeros(16), 16000)) == []
+    assert backend.transcribe(np.zeros(16), 16000) == ""
     assert processor.inputs == []
     assert backend.warm_state().ready
 
 
-def test_stream_yields_one_final_update(fixture_model, speech) -> None:
+def test_transcribe_returns_postprocessed_final_text(fixture_model, speech) -> None:
     processor = CountingProcessor()
     backend = _backend(fixture_model, processor=processor)
-    assert list(backend.transcribe_stream(np.zeros(16), 16000)) == ["post:日本語 hello"]
+    assert backend.transcribe(np.zeros(16), 16000) == "post:日本語 hello"
     assert processor.inputs == ["日本語 hello"]
 
 
@@ -435,11 +449,11 @@ def test_inference_timeout_reaps_and_cleans_temp_wav(fixture_model, speech) -> N
 
 def test_old_version_and_corrupt_model_fail_before_probe(fixture_model, speech) -> None:
     backend = _backend(fixture_model)
-    speech.version = "speech.cpp 0.9.3, C API 3.7"
+    speech.version = "speech.cpp 0.19.9, C API 4.7"
     with pytest.raises(RuntimeError, match="too old"):
         backend.preflight_model()
     assert len(speech.calls) == 1 and not speech.paths
-    speech.version = "speech.cpp 0.9.4, C API 3.7"
+    speech.version = "speech.cpp 0.20.0, C API 4.8"
     fixture_model.write_bytes(b"bad model")
     with pytest.raises(RuntimeError, match="wrong size"):
         backend.preflight_model()
@@ -451,7 +465,7 @@ def test_default_path_uses_exact_offline_cache(
     fixture_model, speech, tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hf-cache"))
-    cached = haas.HAAS_Q4_K_ARTIFACT.cached_path()
+    cached = haas.HAAS_MODEL_ARTIFACT.cached_path()
     cached.parent.mkdir(parents=True)
     cached.symlink_to(fixture_model)
     backend = HaasSTTBackend(HaasBackendSettings())

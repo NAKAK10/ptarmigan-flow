@@ -101,11 +101,10 @@ def verified_model_entries() -> list[CatalogEntry]:
         CatalogEntry(
             token=f"haas:{HAAS_HF_MODEL_ID}",
             backend="haas",
-            label="Haas Japanese v1.0 (Q4_K)",
+            label="Haas Japanese v1.5 (Q8_0)",
             description=(
-                "Japanese only; choose Japanese in Language. 352 MB Q4_K; "
-                "requires external speech.cpp >=0.9.4. Reloads weights each utterance; "
-                "best for short recordings."
+                "Japanese only; choose Japanese in Language. 684 MB Q8_0; "
+                "requires external speech.cpp >=0.20.0. Supports live incremental dictation."
             ),
             verified=True,
             source="preset",
@@ -154,7 +153,7 @@ def search_hub_models(
     from urllib.request import Request, urlopen
 
     if backend == "haas":
-        raise ValueError("Haas uses its pinned Q4_K preset; arbitrary Hub GGUFs are not supported")
+        raise ValueError("Haas uses its pinned Q8_0 preset; arbitrary Hub GGUFs are not supported")
     if backend == "kanaria":
         raise ValueError(f"Kanaria uses the pinned {KANARIA_MODEL_TOKEN} preset")
 

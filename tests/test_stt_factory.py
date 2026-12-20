@@ -4,6 +4,7 @@ import pytest
 
 import ptarmigan_flow.stt.factory as factory_module
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
+from ptarmigan_flow.stt.haas_artifact import HAAS_MODEL_TOKEN
 from ptarmigan_flow.stt.model_families import WHISPER_HF_MODEL_ID, WHISPER_MLX_MODEL_ID
 
 
@@ -58,6 +59,21 @@ def test_parse_stt_model_rejects_invalid_shape() -> None:
 def test_create_stt_backend_builds_moonshine_backend() -> None:
     backend = create_stt_backend(_config("moonshine:base"))
     assert backend.__class__.__name__ == "MoonshineSTTBackend"
+
+
+@pytest.mark.parametrize(
+    ("configured_mode", "expected"), [(None, "intended"), ("verbatim", "verbatim")]
+)
+def test_create_haas_backend_propagates_transcript_mode(configured_mode, expected) -> None:
+    config = _config(HAAS_MODEL_TOKEN)
+    if configured_mode is not None:
+        config.stt.haas = SimpleNamespace(transcript_mode=configured_mode)
+
+    backend = create_stt_backend(config)
+    try:
+        assert f"transcript_mode={expected}" in backend.backend_summary()
+    finally:
+        backend.close()
 
 
 def test_create_stt_backend_builds_cohere_backend(monkeypatch) -> None:

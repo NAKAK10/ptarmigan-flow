@@ -40,9 +40,10 @@ def record(message):
 
 args = sys.argv[1:]
 if args == ["--version"]:
-    print("speech.cpp 0.10.1, C API 3.7")
+    print("speech.cpp 0.20.0, C API 4.8")
     sys.exit(0)
 if args[0] == "asr":
+    assert args[args.index("--transcript-mode") + 1] in {"intended", "verbatim"}
     emit({"file": args[-1], "text": " 日 本 語 hello ", "stop": "complete"})
     sys.exit(0)
 
@@ -53,13 +54,13 @@ mode = scenario.read_text()
 ready = {
     "type": "ready",
     "protocol": 3 if mode == "old_protocol" else 4,
-    "version": "0.10.0" if mode == "wrong_version" else "0.10.1",
+    "version": "0.20.1" if mode == "wrong_version" else "0.20.0",
     "defaults": {"language": "en" if mode == "wrong_language" else language},
     "model": {
-        "name": "Haas-ja-v1.0",
+        "name": "Haas-ja-v1.5",
         "task": "recognition",
         "sample_rate": 16000,
-        "weight_type": "F16" if mode == "wrong_model" else "Q4_K",
+        "weight_type": "F16" if mode == "wrong_model" else "Q8_0",
         "device": "CPU" if mode == "wrong_device" or device == "cpu" else "Metal",
     },
 }
@@ -74,6 +75,7 @@ for line in sys.stdin:
     record(message)
     if message["type"] != "transcribe":
         continue
+    assert message["transcript_mode"] in {"intended", "verbatim"}
     mode = scenario.read_text()
     response = {
         "type": "end",
@@ -112,11 +114,11 @@ def fixture(tmp_path, monkeypatch):
     model = tmp_path / "private model.gguf"
     model.write_bytes(b"synthetic model")
     artifact = replace(
-        haas.HAAS_Q4_K_ARTIFACT,
+        haas.HAAS_MODEL_ARTIFACT,
         size_bytes=model.stat().st_size,
         sha256=hashlib.sha256(model.read_bytes()).hexdigest(),
     )
-    monkeypatch.setattr(haas, "HAAS_Q4_K_ARTIFACT", artifact)
+    monkeypatch.setattr(haas, "HAAS_MODEL_ARTIFACT", artifact)
     monkeypatch.setattr(haas_runtime, "find_speech_executable", lambda: script)
     monkeypatch.setenv(WORKER_IDLE_ENV, "30")
     monkeypatch.setenv("PFLOW_TEST_SCENARIO", str(scenario))
@@ -201,10 +203,13 @@ def test_default_or_invalid_setting_preserves_legacy(fixture, monkeypatch, setti
     assert not fixture.children
 
 
-def test_worker_is_lazy_and_uses_same_pcm_padding_model_language_and_device(fixture):
+@pytest.mark.parametrize("mode", ["intended", "verbatim"])
+def test_worker_is_lazy_and_uses_configured_recognition_options(fixture, mode):
     seen = []
     processor = SimpleNamespace(apply=lambda text: seen.append(text) or f"post:{text}")
-    backend = fixture.backend(device="mps", language="auto", post_processor=processor)
+    backend = fixture.backend(
+        device="mps", language="auto", transcript_mode=mode, post_processor=processor
+    )
     assert backend.transcribe(np.zeros(0), 16000) == ""
     assert fixture.calls == []
     backend.preflight_model()
@@ -212,7 +217,7 @@ def test_worker_is_lazy_and_uses_same_pcm_padding_model_language_and_device(fixt
 
     fixture.scenario.write_text("progress")
     audio = np.tile(np.array([[2.0, 0.5], [-2.0, -0.5], [0.25, 0.75]]), (6000, 1))
-    assert list(backend.transcribe_stream(audio, 16000)) == ["post:日本語 hello"]
+    assert backend.transcribe(audio, 16000) == "post:日本語 hello"
     assert seen == ["日本語 hello"]
     assert fixture.calls[-1] == [
         "worker",
@@ -229,13 +234,18 @@ def test_worker_is_lazy_and_uses_same_pcm_padding_model_language_and_device(fixt
     assert {chunk["type"] for chunk in chunks} == {"chunk"}
     request_id = chunks[0]["id"]
     assert all(chunk["id"] == request_id for chunk in chunks)
-    assert fixture.messages()[-1] == {"type": "transcribe", "id": request_id, "sample_rate": 16000}
+    assert fixture.messages()[-1] == {
+        "type": "transcribe",
+        "id": request_id,
+        "sample_rate": 16000,
+        "transcript_mode": mode,
+    }
     payload = b"".join(base64.b64decode(chunk["pcm"], validate=True) for chunk in chunks)
     expected = np.tile(np.array([32767, -32767, 16383], dtype="<i2"), 6000)
     assert payload == expected.tobytes() + bytes(16000 * 2)
 
     fixture.scenario.write_text("empty")
-    assert list(backend.transcribe_stream(audio, 16000)) == []
+    assert backend.transcribe(audio, 16000) == ""
     assert seen == ["日本語 hello"]
 
 
@@ -361,7 +371,7 @@ def test_protocol_or_stream_failure_reaps_before_any_next_request(fixture, caplo
     caplog.set_level(logging.DEBUG, logger=haas_runtime.__name__)
     reason = {"eof": "stream_closed", "partial": "incomplete"}.get(mode, "protocol_failure")
     with pytest.raises(WorkerError) as error:
-        list(backend.transcribe_stream(np.zeros(16), 16000))
+        backend.transcribe(np.zeros(16), 16000)
     assert error.value.reason == reason
     assert fixture.children[0].returncode is not None
     assert "private malformed response" not in str(error.value) + caplog.text
@@ -426,8 +436,8 @@ def test_request_timeout_includes_reading_incomplete_response(fixture, monkeypat
     caplog.set_level(logging.DEBUG, logger=haas_runtime.__name__)
     transcribe = WorkerStream.transcribe
 
-    def short_budget(self, pcm, *, request_id, deadline):
-        return transcribe(self, pcm, request_id=request_id, deadline=time.monotonic() + 0.15)
+    def short_budget(self, pcm, *, deadline, **options):
+        return transcribe(self, pcm, deadline=time.monotonic() + 0.15, **options)
 
     monkeypatch.setattr(WorkerStream, "transcribe", short_budget)
     with pytest.raises(WorkerError, match="timed out"):
@@ -443,8 +453,8 @@ def test_request_timeout_includes_blocked_upload(fixture, monkeypatch):
     backend = fixture.backend()
     transcribe = WorkerStream.transcribe
 
-    def short_budget(self, pcm, *, request_id, deadline):
-        return transcribe(self, pcm, request_id=request_id, deadline=time.monotonic() + 0.15)
+    def short_budget(self, pcm, *, deadline, **options):
+        return transcribe(self, pcm, deadline=time.monotonic() + 0.15, **options)
 
     monkeypatch.setattr(WorkerStream, "transcribe", short_budget)
     with pytest.raises(WorkerError, match="timed out"):

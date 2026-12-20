@@ -15,10 +15,11 @@ language = "en"
 #   mlx:openai/whisper-large-v3-turbo
 #   voxtral:mistralai/Voxtral-Mini-4B-Realtime-2602
 #   vllm:mistralai/Voxtral-Mini-4B-Realtime-2602
-#   haas:sakasegawa/Haas-ja-v1.0-GGUF
-# Haas is opt-in: first choose language="ja", then select its Q4_K preset.
-# Requires external speech.cpp >=0.9.4; PTARMIGAN_FLOW_SPEECH_CPP_PATH overrides discovery.
-# Weights reload each utterance; long multi-sentence audio may lose sentences. See docs/haas.md.
+#   haas:sakasegawa/Haas-ja-v1.5-GGUF
+# Haas is opt-in: first choose language="ja", then select its Q8_0 preset.
+# Requires external speech.cpp >=0.20.0; PTARMIGAN_FLOW_SPEECH_CPP_PATH overrides discovery.
+# With streaming enabled, direct typing can insert text incrementally while recording.
+# One-shot reloads weights and may drop sentences in long multi-sentence audio. See docs/haas.md.
 model = "moonshine:tiny"
 # Auto-stop backend resources after this many idle seconds.
 # 0 disables idle shutdown.
@@ -30,6 +31,12 @@ idle_shutdown_seconds = 30.0
 # balanced: faster cold start with a small steady-state tradeoff
 # fastest: shortest cold start, strongest steady-state tradeoff
 startup_preset = "off"
+
+[stt.haas]
+# Applies only to Haas-ja-v1.5.
+# intended (default): removes fillers and restarts for readable output.
+# verbatim: keeps fillers and restarts as spoken.
+transcript_mode = "intended"
 
 [hotkey]
 key = "right_cmd"

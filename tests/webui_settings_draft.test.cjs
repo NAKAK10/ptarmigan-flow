@@ -165,7 +165,7 @@ function fixture({ glossary = [], mode = 'always', initialRoute = 'settings' } =
     },
     querySelectorAll(selector) {
       if (selector === 'select[id], input[id]') {
-        return [...nodes.values()].filter(node => ['language', 'output_mode', 'recording_start_sound', 'recording_start_sound_volume', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds', 'llm_readable_format'].includes(node.id));
+        return [...nodes.values()].filter(node => ['language', 'transcript_mode', 'output_mode', 'recording_start_sound', 'recording_start_sound_volume', 'llm_mode', 'llm_provider', 'llm_model', 'llm_base_url', 'llm_cli_model', 'llm_cli_timeout_seconds', 'llm_readable_format'].includes(node.id));
       }
       if (selector === '[data-route]') {
         return [...nodes.values()].filter(node => node.dataset.route);
@@ -305,6 +305,44 @@ test('save sends the displayed draft and acknowledged edits allow subsequent ext
   assert.equal(f.payload().language, 'zh');
   assert.equal(f.payload().model, 'moonshine:tiny');
   assert.equal(f.payload().recording_start_sound, false);
+});
+
+test('Haas filler handling defaults to intended and keeps edits through snapshots and save', async () => {
+  const f = fixture();
+  const id = 'transcript_mode';
+  assert.match(f.html(), /for="transcript_mode">settings_transcript_mode_label/);
+  assert.match(f.html(), /<option value="intended" selected>settings_transcript_mode_intended/);
+  assert.match(f.html(), /<option value="verbatim"\s*>settings_transcript_mode_verbatim/);
+  assert.match(f.html(), /settings_transcript_mode_help/);
+  assert.equal(f.payload()[id], 'intended');
+  assert.equal(f.run('settingsHaveChanges()'), false);
+
+  const snapshot = structuredClone(f.initial);
+  f.push('daemonState', snapshot);
+  assert.equal(f.nodes.get(id).value, 'intended');
+  f.edit(id, 'verbatim', 'change');
+  f.push('permissionsChanged', snapshot);
+  f.select();
+  f.nav('glossary');
+  f.nav('settings');
+  assert.equal(f.nodes.get(id).value, 'verbatim');
+  assert.equal(f.run('settingsHaveChanges()'), true);
+
+  f.run(`bridge = async (action, payload) => {
+    if (action === 'saveSettings') {
+      if (payload.transcript_mode !== 'verbatim') throw Error('wrong transcript mode');
+      return { saved: true, settings: { ...state.settings, ...payload } };
+    }
+    return state;
+  };`);
+  await f.nodes.get('save-settings').listeners.click();
+  assert.equal(f.nodes.get(id).value, 'verbatim');
+  assert.equal(f.run('settingsHaveChanges()'), false);
+  assert.equal(f.run('Object.hasOwn(settingsDraft, "transcript_mode")'), false);
+
+  snapshot.settings[id] = 'intended';
+  f.push('daemonState', snapshot);
+  assert.equal(f.nodes.get(id).value, 'intended');
 });
 
 test('recording start volume shows its percent and saves only edited values', async () => {
@@ -690,6 +728,7 @@ for (const alreadyDownloaded of [false, true]) {
     f.push('daemonState', snapshot);
     assert.deepEqual(f.payload(), {
       model: 'moonshine:base', language: 'ja', hotkey: 'left_shift', output_mode: 'clipboard_paste',
+      transcript_mode: 'intended',
       recording_start_sound: false,
       llm_correction: {
         mode: 'ask', provider: 'draft-provider', model: 'external-model', base_url: '',

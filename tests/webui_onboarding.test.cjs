@@ -28,7 +28,7 @@ function setup() {
   run(`
     state = {
       language: 'ja', onboarding_step: 'language', strings: {},
-      settings: { model: 'haas:sakasegawa/Haas-ja-v1.0-GGUF' },
+      settings: { model: 'haas:sakasegawa/Haas-ja-v1.5-GGUF' },
     };
     let renders = 0;
     render = () => { renders++; };

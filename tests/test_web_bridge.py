@@ -145,6 +145,7 @@ def test_get_state_returns_web_ui_snapshot_with_localized_strings_and_download_s
     }
     assert state["model"] == "moonshine:tiny"
     assert state["settings"]["language"] == "ja"
+    assert state["settings"]["transcript_mode"] == "intended"
     assert state["settings"]["hotkey"] == "left_cmd"
     assert state["settings"]["output_mode"] == "clipboard_paste"
     assert state["settings"]["recording_start_sound"] is False
@@ -442,6 +443,43 @@ def test_save_settings_updates_core_fields_and_llm_correction(tmp_path: Path) ->
         assert result["saved"] is True
         assert result["settings"]["recording_start_sound_volume"] == volume
         assert load_config(config_path).audio.recording_start_sound_volume == volume
+
+
+def test_save_settings_validates_round_trips_and_preserves_haas_transcript_mode(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, model="moonshine:tiny")
+    dispatcher = WebBridgeDispatcher(
+        deps=BridgeDependencies(
+            config_path=lambda: config_path,
+            available_model_entries=lambda: [_entry("moonshine:tiny")],
+        ),
+    )
+    payload = dispatcher.handle_action("getState", {})["settings"]
+    assert payload["transcript_mode"] == "intended"
+
+    payload["transcript_mode"] = " Verbatim "
+    result = dispatcher.handle_action("saveSettings", payload)
+    assert result["saved"] is True
+    assert result["settings"]["transcript_mode"] == "verbatim"
+    assert load_config(config_path).stt.haas.transcript_mode == "verbatim"
+
+    payload.pop("transcript_mode")
+    payload["hotkey"] = "right_shift"
+    result = dispatcher.handle_action("saveSettings", payload)
+    assert result["saved"] is True
+    assert result["settings"]["transcript_mode"] == "verbatim"
+    assert load_config(config_path).stt.haas.transcript_mode == "verbatim"
+
+    original = config_path.read_bytes()
+    for invalid in ["clean", "", None, True]:
+        payload["transcript_mode"] = invalid
+        assert dispatcher.handle_action("saveSettings", payload) == {
+            "saved": False,
+            "errors": ["transcript_mode"],
+        }
+        assert config_path.read_bytes() == original
 
 
 @pytest.mark.parametrize(
