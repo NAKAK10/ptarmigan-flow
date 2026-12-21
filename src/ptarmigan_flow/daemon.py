@@ -37,7 +37,8 @@ from ptarmigan_flow.stt.runtime_backend import (
     create_runtime_stt_backend,
     format_stt_recovery_summary,
 )
-from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
+from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, TextPostProcessor
+from ptarmigan_flow.text_processing.live import stable_live_text
 
 LOGGER = logging.getLogger(__name__)
 _HOTKEY_COOLDOWN_SECONDS = 0.25
@@ -91,6 +92,10 @@ class PtarmiganFlowDaemon:
         self._audio_input_unavailable_reported = False
         self._audio_input_unavailable_lock = threading.Lock()
         self._enable_streaming = enable_streaming
+        # Live partials are typed append-only while the user is still talking;
+        # they get the same correction rules as the final transcript here so
+        # every realtime backend behaves the same.
+        self._live_text_processor: TextPostProcessor = post_processor or NoopTextPostProcessor()
         self._stop_event = threading.Event()
         self._audio_queue: queue.Queue[_QueuedAudio] = queue.Queue()
         self._state_lock = threading.Lock()
@@ -673,6 +678,7 @@ class PtarmiganFlowDaemon:
                         or not self.recorder.is_recording
                     ):
                         break
+                update = stable_live_text(self._live_text_processor, update)
                 delta = self._append_only_delta(emitted, update)
                 if not delta:
                     continue

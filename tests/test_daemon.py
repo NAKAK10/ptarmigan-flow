@@ -743,6 +743,27 @@ def test_live_input_tick_injects_delta_for_realtime_backend(monkeypatch) -> None
     assert daemon._live_last_snapshot_samples == 4
 
 
+def test_live_input_tick_applies_corrections_and_holds_partial_words(monkeypatch) -> None:
+    from ptarmigan_flow.text_processing.repository import TomlCorrectionRepository
+
+    rules = TomlCorrectionRepository().build_ruleset_from_tables(
+        {"issue": ["一周"]}, {}, source_label="test"
+    )
+    config = AppConfig()
+    config.audio.sample_rate = 10
+    daemon = _build_daemon(monkeypatch, config=config, post_processor=rules)
+    daemon._supports_realtime_input = True
+    daemon.recorder.is_recording = True
+
+    for samples, update in enumerate(["この一", "この一周", "この一周を作成"], start=1):
+        daemon.recorder.snapshot_audio = np.zeros((samples * 4, 1), dtype=np.float32)
+        daemon.transcriber.transcribe_stream = lambda *_a, _u=update, **_k: iter([_u])
+        daemon._process_live_input_tick()
+
+    assert "".join(daemon.injector.injected) == "このissueを作成"
+    assert daemon._live_emitted_text == "このissueを作成"
+
+
 def test_live_input_tick_skips_when_stop_requested(monkeypatch) -> None:
     config = AppConfig()
     config.audio.sample_rate = 10

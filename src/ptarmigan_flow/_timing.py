@@ -113,3 +113,7 @@ class TimedPostProcessor:
         finally:
             elapsed = time.monotonic() - started_at
             timing.correction_seconds = (timing.correction_seconds or 0.0) + elapsed
+
+    def pending_match_start(self, text: str) -> int:
+        pending_match_start = getattr(self._processor, "pending_match_start", None)
+        return pending_match_start(text) if callable(pending_match_start) else len(text)
