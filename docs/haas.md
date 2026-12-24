@@ -130,9 +130,12 @@ when Haas uses `verbatim`.
 Haas v1.5 uses speech.cpp 0.20.0 for live incremental transcription. With
 streaming enabled, `direct_typing` output, and LLM correction off, partial text
 appears while you hold the hotkey. Speech.cpp processes 160 ms chunks
-(`chunk_size_ms=160`) and uses silero-vad to segment speech. Algorithmic latency
-is about 0.8 seconds, plus processing time. Loading the model can delay the first
-partial update.
+(`chunk_size_ms=160`) with 400 ms of audio after each one (`right_context_ms=400`)
+and uses silero-vad to segment speech. Algorithmic latency is about 0.56 seconds,
+plus processing time. That is the shortest latency the
+[Haas-ja-v1.5 model card](https://huggingface.co/third-intelligence/Haas-ja-v1.5)
+recommends; its accuracy is slightly lower than at the 0.8-second default.
+Loading the model can delay the first partial update.
 
 Speech.cpp automatically fetches the 1.2 MB silero-vad model on first live use
 and caches it locally. If live transcription fails, for example when using VAD

@@ -97,6 +97,8 @@ class PtarmiganFlowDaemon:
         # every realtime backend behaves the same.
         self._live_text_processor: TextPostProcessor = post_processor or NoopTextPostProcessor()
         self._stop_event = threading.Event()
+        # Set to end the main loop's idle sleep early, e.g. when recording starts.
+        self._main_loop_wake = threading.Event()
         self._audio_queue: queue.Queue[_QueuedAudio] = queue.Queue()
         self._state_lock = threading.Lock()
         self._live_input_lock = threading.Lock()
@@ -133,6 +135,12 @@ class PtarmiganFlowDaemon:
         supports_realtime_input = getattr(self.transcriber, "supports_realtime_input", None)
         self._supports_realtime_input = bool(
             callable(supports_realtime_input) and supports_realtime_input()
+        )
+        live_tick_seconds = getattr(self.transcriber, "live_tick_seconds", None)
+        backend_tick_seconds = live_tick_seconds() if callable(live_tick_seconds) else None
+        self._live_tick_seconds: float = backend_tick_seconds or _MAIN_LOOP_ACTIVE_SLEEP_SECONDS
+        self._live_min_new_audio_seconds: float = (
+            backend_tick_seconds or _LIVE_INPUT_MIN_NEW_AUDIO_SECONDS
         )
         self.injector: TextOutputPort = OutputInjector(
             mode=config.output.mode.value,
@@ -352,6 +360,8 @@ class PtarmiganFlowDaemon:
             with self._state_lock:
                 self._recording_started_at_monotonic = now
                 self._recording_stale_since_monotonic = None
+            # Start live transcription now rather than after the idle sleep.
+            self._main_loop_wake.set()
             self._show_recording_indicator()
             self._maybe_start_keydown_warmup()
             LOGGER.info("Recording started")
@@ -666,7 +676,7 @@ class PtarmiganFlowDaemon:
                 total_samples=total_samples,
                 last_snapshot_samples=last_snapshot_samples,
                 sample_rate=self.config.audio.sample_rate,
-                min_new_audio_seconds=_LIVE_INPUT_MIN_NEW_AUDIO_SECONDS,
+                min_new_audio_seconds=self._live_min_new_audio_seconds,
             ):
                 return
 
@@ -1027,9 +1037,10 @@ class PtarmiganFlowDaemon:
                 self._release_idle_transcriber_resources_if_needed()
                 self._report_audio_input_wedged_if_needed()
                 if self._live_input_enabled() and self.recorder.is_recording:
-                    time.sleep(_MAIN_LOOP_ACTIVE_SLEEP_SECONDS)
+                    self._main_loop_wake.wait(self._live_tick_seconds)
                 else:
-                    time.sleep(_MAIN_LOOP_IDLE_SLEEP_SECONDS)
+                    self._main_loop_wake.wait(_MAIN_LOOP_IDLE_SLEEP_SECONDS)
+                self._main_loop_wake.clear()
         finally:
             self.stop()
 
@@ -1039,6 +1050,7 @@ class PtarmiganFlowDaemon:
             return
 
         self._stop_event.set()
+        self._main_loop_wake.set()
         if callable(getattr(self.transcriber, "cancel_pending_transcription", None)):
             # Closing the owned subprocess before the transcription lock also
             # prevents a queued Haas request from starting after cancellation.

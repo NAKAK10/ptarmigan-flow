@@ -139,6 +139,8 @@ def test_argv_env_no_shell_and_partial_utf8(tmp_path, fake_speech, monkeypatch):
             "intended",
             "--chunk-size-ms",
             "160",
+            "--right-context-ms",
+            "400",
             "--max-speech-duration-s",
             "42.5",
         ],

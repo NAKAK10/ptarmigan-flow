@@ -497,6 +497,56 @@ def test_main_loop_reports_wedged_recorder_proactively_once(monkeypatch) -> None
     assert calls == ["wedged"]
 
 
+def test_hotkey_press_wakes_idle_main_loop_for_live_input(monkeypatch) -> None:
+    daemon = _build_daemon(monkeypatch)
+    daemon._supports_realtime_input = True
+    # Without the wake-up this idle sleep would outlast the test's wait below.
+    monkeypatch.setattr(daemon_module, "_MAIN_LOOP_IDLE_SLEEP_SECONDS", 30.0)
+    idle = threading.Event()
+    ticked = threading.Event()
+
+    def tick() -> None:
+        (ticked if daemon.recorder.is_recording else idle).set()
+
+    monkeypatch.setattr(daemon, "_process_live_input_tick", tick)
+    loop = threading.Thread(target=daemon.run_forever, daemon=True)
+    loop.start()
+    try:
+        assert idle.wait(5)
+        daemon._on_hotkey_down()
+        assert ticked.wait(5)
+    finally:
+        daemon.stop()
+        loop.join(5)
+    assert not loop.is_alive()
+
+
+def test_live_tick_interval_comes_from_backend_when_it_offers_one(monkeypatch) -> None:
+    default = _build_daemon(monkeypatch)
+    assert default._live_tick_seconds == daemon_module._MAIN_LOOP_ACTIVE_SLEEP_SECONDS
+    assert default._live_min_new_audio_seconds == daemon_module._LIVE_INPUT_MIN_NEW_AUDIO_SECONDS
+
+    monkeypatch.setattr(_FakeTranscriber, "live_tick_seconds", lambda _self: 0.02, raising=False)
+    config = AppConfig()
+    config.audio.sample_rate = 16000
+    daemon = _build_daemon(monkeypatch, config=config)
+    daemon._supports_realtime_input = True
+    daemon.recorder.is_recording = True
+    pushed: list[int] = []
+
+    def transcribe_stream(audio, _sample_rate):
+        pushed.append(len(audio))
+        return iter(())
+
+    daemon.transcriber.transcribe_stream = transcribe_stream
+    # One 32 ms microphone block is enough; the default would wait for 100 ms.
+    for samples in (512, 1024, 1024):
+        daemon.recorder.snapshot_audio = np.zeros((samples, 1), dtype=np.float32)
+        daemon._process_live_input_tick()
+    assert daemon._live_tick_seconds == 0.02
+    assert pushed == [512, 1024]
+
+
 def test_wedged_report_waits_for_in_flight_transcription(monkeypatch) -> None:
     calls: list[str] = []
     daemon = _build_daemon(monkeypatch, on_audio_input_unavailable=lambda: calls.append("wedged"))

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 
 from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
+from ptarmigan_flow.text_processing.partial_match import partial_match_start
 
 
 @dataclass(slots=True)
@@ -106,8 +107,7 @@ class CorrectionRuleSet(TextPostProcessor):
         for rule in self.regex_rules:
             literal = _regex_literal(rule.pattern)
             if literal is None:
-                # Unknown regex shape: conservatively hold back its source length.
-                pending = min(pending, max(0, len(text) - len(rule.pattern)))
+                pending = min(pending, partial_match_start(rule.pattern, text))
                 continue
             compact, positions = _without_whitespace(text)
             start = _partial_prefix_start(compact, literal)
