@@ -18,6 +18,11 @@ from typing import BinaryIO
 
 from ptarmigan_flow.config import normalize_haas_transcript_mode
 
+# Text appears once a chunk and its right context have been heard. The two add up
+# to 560 ms, the shortest latency the Haas-ja-v1.5 model card recommends; below
+# it accuracy drops sharply. speech.cpp's default right context is 640 ms.
+_CHUNK_SIZE_MS = 160
+_RIGHT_CONTEXT_MS = 400
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _IO_BYTES = 32 * 1024
 _STDERR_TAIL_BYTES = 2000
@@ -77,7 +82,9 @@ class HaasLiveSession:
             "--transcript-mode",
             normalize_haas_transcript_mode(transcript_mode),
             "--chunk-size-ms",
-            "160",
+            str(_CHUNK_SIZE_MS),
+            "--right-context-ms",
+            str(_RIGHT_CONTEXT_MS),
             "--max-speech-duration-s",
             format(max_speech_duration_s, "g"),
         ]

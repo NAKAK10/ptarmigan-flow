@@ -28,6 +28,7 @@ from ptarmigan_flow.text_processing.interfaces import NoopTextPostProcessor, Tex
 from ptarmigan_flow.text_processing.normalizer import normalize_transcript_text
 
 LOGGER = logging.getLogger(__name__)
+_LIVE_TICK_SECONDS = 0.02
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,6 +409,10 @@ class HaasSTTBackend(SpeechToTextBackend):
 
     def supports_realtime_input(self) -> bool:
         return True
+
+    def live_tick_seconds(self) -> float:
+        """Live ticks only move bytes to and from a subprocess, so run them often."""
+        return _LIVE_TICK_SECONDS
 
     def warm_state(self) -> BackendWarmState:
         return BackendWarmState(
