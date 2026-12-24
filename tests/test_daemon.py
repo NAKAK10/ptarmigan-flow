@@ -398,23 +398,23 @@ def test_start_sound_only_plays_when_enabled_and_recording_starts(
     config = AppConfig()
     config.audio.recording_start_sound = enabled
     config.audio.recording_start_sound_volume = volume
-    daemon = _build_daemon(monkeypatch, config=config)
-    scheduled = []
-    commands = []
+    events: list[object] = []
 
-    def fake_thread(*, target, args, name, daemon):
-        assert name == "recording-start-sound"
-        assert daemon is True
-        return SimpleNamespace(start=lambda: scheduled.append((target, args)))
+    class FakeStartSound:
+        def __init__(self, sound_volume: float) -> None:
+            events.append(("created", sound_volume))
 
-    def fake_run(command, **kwargs):
-        assert daemon.recorder.is_recording
-        assert kwargs["timeout"] == 2.0
-        commands.append(command)
+        def play_in_background(self) -> None:
+            assert daemon.recorder.is_recording
+            events.append("sound")
 
     monkeypatch.setattr(daemon_module, "sys", SimpleNamespace(platform=platform))
-    monkeypatch.setattr(daemon_module.threading, "Thread", fake_thread)
-    monkeypatch.setattr(daemon_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(daemon_module, "RecordingStartSound", FakeStartSound)
+    daemon = _build_daemon(monkeypatch, config=config)
+    monkeypatch.setattr(
+        daemon.activity_indicator, "show_recording", lambda: events.append("indicator")
+    )
+    monkeypatch.setattr(daemon, "_maybe_start_keydown_warmup", lambda: events.append("warmup"))
 
     def fail_to_start() -> None:
         raise audio_recorder_module.AudioInputUnavailableError("unavailable")
@@ -425,14 +425,33 @@ def test_start_sound_only_plays_when_enabled_and_recording_starts(
     daemon._on_hotkey_down()
     daemon._on_hotkey_down()
 
-    assert commands == []
-    assert len(scheduled) == int(should_play)
-    for target, args in scheduled:
-        target(*args)
+    created = enabled and platform == "darwin" and volume > 0
+    expected: list[object] = [("created", volume)] if created else []
     if should_play:
-        assert commands == [["/usr/bin/afplay", "-v", "0.65", "/System/Library/Sounds/Tink.aiff"]]
+        expected.append("sound")
+    if not start_fails:
+        expected += ["indicator", "warmup"]
+    assert events == expected
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_start_sound_is_loaded_when_the_daemon_runs(monkeypatch, enabled) -> None:
+    config = AppConfig()
+    config.audio.recording_start_sound = enabled
+    monkeypatch.setattr(daemon_module, "sys", SimpleNamespace(platform="darwin"))
+    daemon = _build_daemon(monkeypatch, config=config)
+    loads: list[bool] = []
+    if enabled:
+        monkeypatch.setattr(
+            daemon._recording_start_sound, "load_in_background", lambda: loads.append(True)
+        )
     else:
-        assert commands == []
+        assert daemon._recording_start_sound is None
+    monkeypatch.setattr(daemon, "_process_live_input_tick", daemon._stop_event.set)
+
+    daemon.run_forever()
+
+    assert loads == [True] * enabled
 
 
 def test_hotkey_down_reports_wedged_audio_input_once(monkeypatch, caplog) -> None:

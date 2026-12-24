@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import subprocess
 import sys
 import threading
 import time
@@ -30,6 +29,7 @@ from ptarmigan_flow.ports.runtime import (
     TextOutputPort,
     format_backend_warm_state,
 )
+from ptarmigan_flow.recording_start_sound import RecordingStartSound
 from ptarmigan_flow.stt.factory import parse_stt_model
 from ptarmigan_flow.stt.runtime_backend import (
     RecoverableSpeechToTextError,
@@ -52,19 +52,6 @@ _LIVE_INPUT_MIN_NEW_AUDIO_SECONDS = 0.1
 _KEYDOWN_WARMUP_COLD_THRESHOLD_SECONDS = 300.0
 _MAIN_LOOP_IDLE_SLEEP_SECONDS = 0.2
 _MAIN_LOOP_ACTIVE_SLEEP_SECONDS = 0.05
-
-
-def _play_recording_start_sound(volume: float) -> None:
-    try:
-        subprocess.run(
-            ["/usr/bin/afplay", "-v", str(volume), "/System/Library/Sounds/Tink.aiff"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=True,
-            timeout=2.0,
-        )
-    except (OSError, subprocess.SubprocessError):
-        LOGGER.debug("Could not play the recording start sound", exc_info=True)
 
 
 @dataclass(slots=True)
@@ -150,6 +137,13 @@ class PtarmiganFlowDaemon:
             activity_indicator
             if activity_indicator is not None
             else create_activity_indicator(config)
+        )
+        self._recording_start_sound = (
+            RecordingStartSound(config.audio.recording_start_sound_volume)
+            if config.audio.recording_start_sound
+            and sys.platform == "darwin"
+            and config.audio.recording_start_sound_volume > 0
+            else None
         )
         self.hotkey = HotkeyMonitor(
             key_name=config.hotkey.key,
@@ -353,6 +347,10 @@ class PtarmiganFlowDaemon:
 
         try:
             self.recorder.start()
+            # Tells the user they can talk, so only once the microphone is open,
+            # and before anything else that takes time.
+            if self._recording_start_sound is not None:
+                self._recording_start_sound.play_in_background()
             now = time.monotonic()
             if self._live_input_enabled():
                 with self._state_lock:
@@ -370,22 +368,6 @@ class PtarmiganFlowDaemon:
             self._report_audio_input_unavailable()
         except Exception:
             LOGGER.exception("Failed to start recording")
-        else:
-            audio = self.config.audio
-            if (
-                audio.recording_start_sound
-                and sys.platform == "darwin"
-                and audio.recording_start_sound_volume > 0
-            ):
-                try:
-                    threading.Thread(
-                        target=_play_recording_start_sound,
-                        args=(audio.recording_start_sound_volume,),
-                        name="recording-start-sound",
-                        daemon=True,
-                    ).start()
-                except RuntimeError:
-                    LOGGER.debug("Could not schedule the recording start sound", exc_info=True)
 
     def _report_audio_input_unavailable(self) -> None:
         with self._audio_input_unavailable_lock:
@@ -1025,6 +1007,8 @@ class PtarmiganFlowDaemon:
                 "🚀 Backend session active (no external server): %s",
                 self.transcriber.backend_summary(),
             )
+        if self._recording_start_sound is not None:
+            self._recording_start_sound.load_in_background()
         self._worker.start()
         self.hotkey.start()
 
