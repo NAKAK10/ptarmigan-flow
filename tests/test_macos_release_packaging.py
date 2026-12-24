@@ -62,6 +62,25 @@ def test_macos_release_icon_asset_exists() -> None:
     assert (ROOT / "src/ptarmigan_flow/resources/PtarmiganFlow.icns").is_file()
 
 
+def test_macos_icon_small_sizes_are_not_png() -> None:
+    # macOS misreads PNG data in the 16/32 px slots (icp4/icp5) and draws a broken
+    # icon in System Settings. `iconutil -c icns` writes ARGB data (ic04/ic05).
+    for path in (
+        ROOT / "assets/icon/PtarmiganFlow.icns",
+        ROOT / "src/ptarmigan_flow/resources/PtarmiganFlow.icns",
+    ):
+        data = path.read_bytes()
+        chunks = {}
+        offset = 8
+        while offset < len(data):
+            length = int.from_bytes(data[offset + 4 : offset + 8], "big")
+            chunks[data[offset : offset + 4]] = data[offset + 8 : offset + length]
+            offset += length
+        assert not {b"icp4", b"icp5"} & chunks.keys()
+        assert chunks[b"ic04"].startswith(b"ARGB")
+        assert chunks[b"ic05"].startswith(b"ARGB")
+
+
 def test_pyproject_packages_icon_resource_in_wheel() -> None:
     payload = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
