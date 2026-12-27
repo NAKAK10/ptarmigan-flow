@@ -177,6 +177,27 @@ pflow list model       # Choose kanaria:Parakeet-Inc/kanaria
 The first CLI run downloads the four INT8 preset files (about 287 MB). The app and
 CLI share the Hugging Face cache and can transcribe offline after setup.
 
+### TinyASR (opt-in, source installs)
+
+[TinyASR](https://github.com/dkaraush/tinyasr) is a small INT4 recognizer with models
+for 75 languages (about 30–39 MB per model). Select it with one language code as the
+model id, for example `stt.model = "tinyasr:ja"`. Recognition runs after you finish
+recording (no live incremental text).
+
+```bash
+bash scripts/setup-tinyasr.sh   # needs git + Rust >= 1.85; builds the pinned TinyASR revision
+pflow list model                # choose tinyasr:ja, or set stt.model = "tinyasr:ja" in config.toml
+```
+
+The library is built and models are downloaded into `~/.cache/ptarmigan-flow/tinyasr`
+(override with `PTARMIGAN_TINYASR_HOME`). The TinyASR revision is pinned and model
+files are checked against it; `PTARMIGAN_TINYASR_REF` selects another revision and
+`PTARMIGAN_TINYASR_LIB` points to a prebuilt library.
+
+**License:** TinyASR, including its model files, is licensed under
+**GPL-3.0-or-later**. It is not committed to this repository or bundled in the Mac
+app; it stays an opt-in backend that you build and download yourself.
+
 ## Optional AI text correction
 
 Enable correction in **Settings → LLM Correction** or with `pflow config text`. In addition

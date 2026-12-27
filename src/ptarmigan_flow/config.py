@@ -330,7 +330,7 @@ def _normalize_stt_model(value: str) -> str:
     from ptarmigan_flow.stt.factory import parse_stt_model
 
     prefix, model_id = parse_stt_model(normalized)
-    if prefix in {"haas", "kanaria"}:
+    if prefix in {"haas", "kanaria", "tinyasr"}:
         return f"{prefix}:{model_id}"
     return normalized
 

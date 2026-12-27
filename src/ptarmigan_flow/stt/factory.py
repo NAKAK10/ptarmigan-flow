@@ -27,7 +27,7 @@ def parse_stt_model(model: str) -> tuple[str, str]:
             "voxtral:mistralai/Voxtral-Mini-4B-Realtime-2602, "
             "vllm:mistralai/Voxtral-Mini-4B-Realtime-2602, "
             "cohere:mlx-community/cohere-transcribe-2.0-8bit, "
-            f"haas:{HAAS_HF_MODEL_ID}, {KANARIA_MODEL_TOKEN})"
+            f"haas:{HAAS_HF_MODEL_ID}, {KANARIA_MODEL_TOKEN}, tinyasr:ja)"
         )
     prefix, model_id = token.split(":", 1)
     prefix = prefix.strip().lower()
@@ -36,6 +36,14 @@ def parse_stt_model(model: str) -> tuple[str, str]:
         raise ValueError("stt.model must include both backend prefix and model identifier")
     if prefix in {"haas", "kanaria"}:
         resolve_runtime_model_id(prefix=prefix, model_id=model_id, macos_arm64=False)
+    if prefix == "tinyasr":
+        from ptarmigan_flow.stt.tinyasr_artifact import (
+            normalize_tinyasr_language,
+            resolve_tinyasr_model_file,
+        )
+
+        model_id = normalize_tinyasr_language(model_id)
+        resolve_tinyasr_model_file(model_id)
     return prefix, model_id
 
 
@@ -55,6 +63,16 @@ def create_stt_backend(
         validate_stt_language(model_token, str(getattr(config, "language", "en")))
         audio_cfg = getattr(config, "audio", None)
         return KanariaSTTBackend(
+            trailing_silence_seconds=float(getattr(audio_cfg, "trailing_silence_seconds", 1.0)),
+            post_processor=processor,
+        )
+
+    if prefix == "tinyasr":
+        from ptarmigan_flow.stt.tinyasr import TinyASRSTTBackend
+
+        audio_cfg = getattr(config, "audio", None)
+        return TinyASRSTTBackend(
+            language=model_id,
             trailing_silence_seconds=float(getattr(audio_cfg, "trailing_silence_seconds", 1.0)),
             post_processor=processor,
         )

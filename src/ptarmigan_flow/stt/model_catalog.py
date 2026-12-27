@@ -16,6 +16,8 @@ from ptarmigan_flow.stt.model_families import (
     WHISPER_HF_MODEL_ID,
 )
 
+TINYASR_JA_MODEL_TOKEN = "tinyasr:ja"
+
 HUB_SEARCH_BACKENDS = ("granite", "mlx", "voxtral", "vllm")
 
 _HUB_API_URL = "https://huggingface.co/api/models"
@@ -120,6 +122,18 @@ def verified_model_entries() -> list[CatalogEntry]:
             verified=True,
             source="preset",
         ),
+        CatalogEntry(
+            token=TINYASR_JA_MODEL_TOKEN,
+            backend="tinyasr",
+            label="TinyASR Japanese (INT4)",
+            description=(
+                "Opt-in, source installs only (GPL-3.0-or-later; not bundled). "
+                "Downloads about 39 MB on first use; build the library with "
+                "`python -m ptarmigan_flow.stt.tinyasr_artifact setup`."
+            ),
+            verified=True,
+            source="preset",
+        ),
     ]
 
 
@@ -156,6 +170,8 @@ def search_hub_models(
         raise ValueError("Haas uses its pinned Q8_0 preset; arbitrary Hub GGUFs are not supported")
     if backend == "kanaria":
         raise ValueError(f"Kanaria uses the pinned {KANARIA_MODEL_TOKEN} preset")
+    if backend == "tinyasr":
+        raise ValueError("TinyASR uses language codes (example: tinyasr:ja), not Hub models")
 
     params = urlencode(
         {

@@ -910,7 +910,7 @@ def _stt_model_downloaded_display(model_token: str) -> str:
         prefix, model_id = parse_stt_model(model_token)
     except ValueError:
         return "unknown"
-    if prefix in {"haas", "kanaria"}:
+    if prefix in {"haas", "kanaria", "tinyasr"}:
         return "yes" if model_download.is_model_downloaded(model_token) else "no"
     resolved_model_id = resolve_runtime_model_id(
         prefix=prefix,

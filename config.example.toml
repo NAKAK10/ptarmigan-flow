@@ -20,6 +20,11 @@ language = "en"
 # Requires external speech.cpp >=0.20.0; PTARMIGAN_FLOW_SPEECH_CPP_PATH overrides discovery.
 # With streaming enabled, direct typing can insert text incrementally while recording.
 # One-shot reloads weights and may drop sentences in long multi-sentence audio. See docs/haas.md.
+#   tinyasr:ja
+# TinyASR is opt-in and for source installs only (not bundled in the Mac app).
+# The model id is one TinyASR language code (ja, en, zh, ko, ...). It is licensed
+# GPL-3.0-or-later; build its library first with `bash scripts/setup-tinyasr.sh`.
+# The model file (~30-39 MB) is downloaded to ~/.cache/ptarmigan-flow/tinyasr on first use.
 model = "moonshine:tiny"
 # Auto-stop backend resources after this many idle seconds.
 # 0 disables idle shutdown.
