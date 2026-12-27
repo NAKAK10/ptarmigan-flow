@@ -60,6 +60,7 @@ def test_verified_model_entries_tokens_in_order() -> None:
         "cohere:mlx-community/cohere-transcribe-2.0-nano-8bit",
         f"haas:{HAAS_HF_MODEL_ID}",
         KANARIA_MODEL_TOKEN,
+        "tinyasr:ja",
     ]
     assert all(entry.verified for entry in entries)
     assert all(entry.source == "preset" for entry in entries)

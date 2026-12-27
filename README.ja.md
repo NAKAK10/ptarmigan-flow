@@ -146,6 +146,19 @@ Hub 検索結果には `unverified Hub result`（未検証）と表示され、�
 
 `pflow config language` または `pflow init` では、説明付きで `en`、`ja`、`zh`、custom を選択できます。
 
+### TinyASR（オプトイン・ソース実行時のみ）
+
+[TinyASR](https://github.com/dkaraush/tinyasr) は 75 言語に対応した INT4 量子化の小型音声認識です（モデル 1 つあたり約 30〜39 MB）。モデル指定に言語コードを 1 つ使い、`stt.model = "tinyasr:ja"` のように設定します。文字起こしは録音終了後にまとめて行います（録音中の逐次表示には未対応）。
+
+```bash
+bash scripts/setup-tinyasr.sh   # git と Rust 1.85 以上が必要。固定した上流版をビルド
+pflow list model                # tinyasr:ja を選択、または config.toml で stt.model = "tinyasr:ja"
+```
+
+ライブラリのビルド結果とモデルは `~/.cache/ptarmigan-flow/tinyasr` に置かれます（`PTARMIGAN_TINYASR_HOME` で変更可）。上流の版は固定しており、モデルファイルはその版と照合して検証します。`PTARMIGAN_TINYASR_REF` で別の版を、`PTARMIGAN_TINYASR_LIB` でビルド済みライブラリを指定できます。
+
+**ライセンス:** TinyASR（モデルファイルを含む）は **GPL-3.0-or-later** です。このリポジトリにはコミットせず、Mac アプリにも同梱しません。各自がビルド・取得して使うオプトインのバックエンドです。
+
 ## オプションの AI テキスト補正
 
 **設定 → LLM補正** または `pflow config text` から有効にできます。Ollama と LM Studio に加え、

@@ -78,6 +78,10 @@ def is_model_downloaded(token: str) -> bool:
         return HAAS_MODEL_ARTIFACT.is_cached()
     if prefix == "kanaria":
         return kanaria_cached_snapshot() is not None
+    if prefix == "tinyasr":
+        from ptarmigan_flow.stt.tinyasr_artifact import tinyasr_cached_model_paths
+
+        return tinyasr_cached_model_paths(_model_id) is not None
     repo_id = resolve_download_repo_id(token)
     if repo_id is None:
         return True
@@ -132,6 +136,11 @@ def download_model(
     prefix, _model_id = parse_stt_model(token)
     if prefix == "haas":
         _download_haas(progress_callback, hf_hub_download=hf_hub_download)
+        return
+    if prefix == "tinyasr":
+        from ptarmigan_flow.stt.tinyasr_artifact import ensure_tinyasr_models
+
+        ensure_tinyasr_models(_model_id, progress_callback=progress_callback)
         return
     repo_id = resolve_download_repo_id(token)
     if repo_id is None:
