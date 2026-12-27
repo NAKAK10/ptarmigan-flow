@@ -1,4 +1,4 @@
-"""TinyASR backend (opt-in, GPL-3.0-or-later upstream) via its C API and ctypes.
+"""TinyASR backend (GPL-3.0-or-later upstream) via its C API and ctypes.
 
 Batch recognition only: each utterance is fed to ``tinyasr_file_*`` (the
 full-context pass) once recording ends. The native library is built locally
@@ -12,7 +12,6 @@ import json
 import logging
 import math
 import os
-import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -163,11 +162,6 @@ class TinyASRSTTBackend(SpeechToTextBackend):
         with self._lock:
             if self._models is not None:
                 return _BACKEND
-            if getattr(sys, "frozen", False):
-                raise RuntimeError(
-                    "TinyASR is an opt-in backend for source installs only; it is not "
-                    "bundled in the packaged app."
-                )
             lib = self._library_loader()
             paths = self._model_fetcher(self._language)
             err = ctypes.create_string_buffer(_ERR_LEN)

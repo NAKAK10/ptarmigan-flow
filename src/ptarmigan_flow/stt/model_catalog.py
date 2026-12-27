@@ -127,9 +127,9 @@ def verified_model_entries() -> list[CatalogEntry]:
             backend="tinyasr",
             label="TinyASR Japanese (INT4)",
             description=(
-                "Opt-in, source installs only (GPL-3.0-or-later; not bundled). "
-                "Downloads about 39 MB on first use; build the library with "
-                "`python -m ptarmigan_flow.stt.tinyasr_artifact setup`."
+                "Japanese only. GPL-3.0-or-later; not bundled. Download fetches a "
+                "39 MB model and builds the library on this machine (needs git, a C "
+                "toolchain and Rust 1.85 or later)."
             ),
             verified=True,
             source="preset",

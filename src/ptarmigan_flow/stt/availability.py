@@ -27,20 +27,13 @@ _BACKEND_VARIANTS: dict[str, tuple[_BackendVariant, ...]] = {
         ("ptarmigan_flow.stt.voxtral_transformers", ("transformers", "mistral_common")),
     ),
     "cohere": (("ptarmigan_flow.stt.cohere_mlx", ("mlx_audio",)),),
-    # Native library is checked in preflight (with setup guidance), like Haas.
+    # The library is built on demand together with the model download.
     "tinyasr": (("ptarmigan_flow.stt.tinyasr", ("numpy",)),),
 }
 
 
 def backend_runtime_guidance(backend: str) -> str | None:
     """Cheap discovery only; version and model checks run in background preflight."""
-    if backend.strip().lower() == "tinyasr":
-        from ptarmigan_flow.stt.tinyasr_artifact import (
-            find_tinyasr_library,
-            tinyasr_setup_guidance,
-        )
-
-        return None if find_tinyasr_library() is not None else tinyasr_setup_guidance()
     if backend.strip().lower() != "haas":
         return None
     try:
@@ -61,9 +54,6 @@ def is_backend_available(backend: str) -> bool:
     normalized = backend.strip().lower()
     if normalized == "vllm":
         return True
-    if normalized == "tinyasr" and getattr(sys, "frozen", False):
-        # GPL-3.0-or-later and not bundled: opt-in for source installs only.
-        return False
     variants = _BACKEND_VARIANTS.get(normalized)
     if variants is None:
         return False

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -202,7 +203,15 @@ def find_tinyasr_library() -> Path | None:
     return path if path.is_file() else None
 
 
+def _setup_action() -> str:
+    if getattr(sys, "frozen", False):
+        return "press Download on the TinyASR card in Settings"
+    return f"run `{TINYASR_SETUP_COMMAND}`"
+
+
 def tinyasr_setup_guidance() -> str:
+    if getattr(sys, "frozen", False):
+        return f"TinyASR native library is not set up; {_setup_action()}."
     return (
         "TinyASR native library is not set up. Build it from the pinned upstream "
         f"({tinyasr_repo()}@{tinyasr_ref()[:12]}, {TINYASR_LICENSE}) with "
@@ -219,9 +228,11 @@ def tinyasr_library_repair_guidance() -> str:
         return (
             f"The library comes from {TINYASR_LIB_ENV}={explicit} and is never overwritten "
             f"by setup. Point {TINYASR_LIB_ENV} at a working {tinyasr_library_filename()}, "
-            f"or unset it (`unset {TINYASR_LIB_ENV}`) and run `{TINYASR_SETUP_COMMAND}` "
+            f"or unset it (`unset {TINYASR_LIB_ENV}`) and {_setup_action()} "
             "to build the pinned upstream."
         )
+    if getattr(sys, "frozen", False):
+        return f"To rebuild it, delete {tinyasr_default_library_path()} and {_setup_action()}."
     return (
         f"Rebuild it with `{TINYASR_SETUP_COMMAND}` (setup re-checks the existing library "
         "and rebuilds it when it cannot be loaded)."
@@ -230,8 +241,8 @@ def tinyasr_library_repair_guidance() -> str:
 
 def tinyasr_model_cache_guidance() -> str:
     return (
-        f"If the cached model files are corrupted, delete {tinyasr_models_dir()} and run "
-        f"`{TINYASR_SETUP_COMMAND}` to download them again."
+        f"If the cached model files are corrupted, delete {tinyasr_models_dir()} and "
+        f"{_setup_action()} to download them again."
     )
 
 
@@ -274,8 +285,14 @@ def _model_url(gz_name: str) -> str:
 
 
 def _download(url: str, destination: Path, progress: ProgressCallback, label: str) -> None:
+    # Shared with speech.cpp: the frozen app's OpenSSL may lack system roots.
+    from ptarmigan_flow.stt.speech_cpp_installer import _ssl_context
+
     request = Request(url, headers={"User-Agent": "ptarmigan-flow"})
-    with urlopen(request, timeout=60) as response, destination.open("wb") as out:
+    with (
+        urlopen(request, timeout=60, context=_ssl_context()) as response,
+        destination.open("wb") as out,
+    ):
         total = int(response.headers.get("Content-Length") or 0)
         received = 0
         while chunk := response.read(1 << 20):
@@ -326,40 +343,88 @@ def ensure_tinyasr_models(
     return TinyASRModelPaths(asr=asr, vad=vad)
 
 
+def _build_env() -> dict[str, str]:
+    """Environment whose PATH also covers tools a Finder-launched app cannot see."""
+    extra = [str(Path.home() / ".cargo/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    path = os.environ.get("PATH") or os.defpath
+    return dict(os.environ, PATH=os.pathsep.join([path, *extra]))
+
+
+def _require_build_tools(env: dict[str, str]) -> None:
+    """Name everything that is missing at once; never install or prompt for it."""
+    missing: list[str] = []
+    if sys.platform == "darwin":
+        # Without the developer tools /usr/bin/git and cc are stubs that open an
+        # install dialog, so ask xcode-select instead of running them.
+        probe = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, check=False)
+        if probe.returncode != 0:
+            missing.append("Xcode Command Line Tools (run `xcode-select --install` in Terminal)")
+    if not missing and shutil.which("git", path=env["PATH"]) is None:
+        missing.append("git")
+    if shutil.which("cargo", path=env["PATH"]) is None:
+        missing.append("a Rust toolchain >= 1.85 (https://rustup.rs)")
+    if missing:
+        raise RuntimeError(
+            f"Building TinyASR requires {' and '.join(missing)}. Install what is missing and retry."
+        )
+
+
+def _run_build_step(
+    args: list[str], *, cwd: Path, env: dict[str, str], log: Callable[[str], None]
+) -> None:
+    """Run one git/cargo command, forwarding output and keeping its tail for errors."""
+    tail: deque[str] = deque(maxlen=6)
+    with subprocess.Popen(
+        args,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            if line := line.strip():
+                log(line)
+                tail.append(line)
+    if process.returncode != 0:
+        detail = " ".join(tail)[-600:]
+        raise RuntimeError(
+            f"`{' '.join(args[:2])}` failed with status {process.returncode}: {detail}"
+        )
+
+
 def build_tinyasr_library(*, log: Callable[[str], None] = print) -> Path:
     """Clone the pinned upstream and build the C API as a shared library."""
     ref = tinyasr_ref()
     sources_root = tinyasr_home() / "src"
     source = sources_root / _safe_ref_dir(ref)  # validates the ref before anything else
-    for tool in ("git", "cargo"):
-        if shutil.which(tool) is None:
-            raise RuntimeError(
-                f"`{tool}` is required to build TinyASR. Install git and a Rust toolchain "
-                "(https://rustup.rs) and retry."
-            )
+    env = _build_env()
+    _require_build_tools(env)
     if not (source / "Cargo.toml").is_file():
         sources_root.mkdir(parents=True, exist_ok=True)
-        if source.exists():
-            _rmtree_within(source, sources_root)
+        # Check out beside the final path so an interrupted fetch is never built.
+        staging = sources_root / f".{source.name}.partial"
+        for stale in (source, staging):
+            if stale.exists():
+                _rmtree_within(stale, sources_root)
         url = f"https://github.com/{tinyasr_repo()}.git"
         log(f"Fetching {url} @ {ref}")
-        source.mkdir()
+        staging.mkdir()
         # Fetch only source at the ref; models are downloaded separately on demand.
-        subprocess.run(["git", "init", "-q"], cwd=source, check=True)
-        subprocess.run(["git", "remote", "add", "origin", url], cwd=source, check=True)
-        subprocess.run(
-            ["git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref],
-            cwd=source,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "sparse-checkout", "set", "--no-cone", "/*", "!/models/", "!/web/"],
-            cwd=source,
-            check=True,
-        )
-        subprocess.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=source, check=True)
+        for args in (
+            ["init", "-q"],
+            ["remote", "add", "origin", url],
+            ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref],
+            ["sparse-checkout", "set", "--no-cone", "/*", "!/models/", "!/web/"],
+            ["checkout", "-q", "FETCH_HEAD"],
+        ):
+            _run_build_step(["git", *args], cwd=staging, env=env, log=log)
+        os.replace(staging, source)
     log("Building TinyASR shared library (cargo, release)")
-    subprocess.run(
+    _run_build_step(
         [
             "cargo",
             "rustc",
@@ -371,7 +436,8 @@ def build_tinyasr_library(*, log: Callable[[str], None] = print) -> Path:
             "cdylib",
         ],
         cwd=source,
-        check=True,
+        env=env,
+        log=log,
     )
     built = source / "target" / "release" / tinyasr_library_filename()
     if not built.is_file():
@@ -399,8 +465,8 @@ def _library_problem(path: Path) -> str | None:
     return None
 
 
-def _setup_library() -> bool:
-    """Ensure a loadable library exists; rebuild the default one if it is broken."""
+def ensure_tinyasr_library(*, log: Callable[[str], None] = print) -> Path:
+    """Return a loadable library, building the default one if missing or broken."""
     explicit = tinyasr_explicit_library_path()
     if explicit is not None:
         if explicit.is_file():
@@ -408,25 +474,27 @@ def _setup_library() -> bool:
         else:
             problem = f"{explicit} does not exist"
         if problem is None:
-            print(f"library: {explicit} (from {TINYASR_LIB_ENV})")
-            return True
-        print(f"error: {TINYASR_LIB_ENV} library is not usable: {problem}", file=sys.stderr)
-        print(tinyasr_library_repair_guidance(), file=sys.stderr)
-        return False
+            log(f"library: {explicit} (from {TINYASR_LIB_ENV})")
+            return explicit
+        raise RuntimeError(
+            f"{TINYASR_LIB_ENV} library is not usable: {problem}. "
+            f"{tinyasr_library_repair_guidance()}"
+        )
 
     existing = find_tinyasr_library()
     if existing is not None:
         problem = _library_problem(existing)
         if problem is None:
-            print(f"library: {existing} (already built)")
-            return True
-        print(f"library: {existing} is not usable, rebuilding ({problem})")
-    built = build_tinyasr_library()
+            log(f"library: {existing} (already built)")
+            return existing
+        log(f"library: {existing} is not usable, rebuilding ({problem})")
+    built = build_tinyasr_library(log=log)
     problem = _library_problem(built)
     if problem is not None:
-        print(f"error: rebuilt library is still not usable: {problem}", file=sys.stderr)
-        return False
-    return True
+        # Leave nothing behind that would make the model look ready to use.
+        built.unlink(missing_ok=True)
+        raise RuntimeError(f"The TinyASR library was built but is not usable: {problem}")
+    return built
 
 
 def _main(argv: list[str]) -> int:
@@ -441,8 +509,7 @@ def _main(argv: list[str]) -> int:
         print(f"models: {tinyasr_models_dir()}")
         return 0 if library else 1
     try:
-        if not _setup_library():
-            return 1
+        ensure_tinyasr_library()
         for language in argv[1:] or ["ja"]:
             paths = ensure_tinyasr_models(language)
             print(f"models[{language}]: {paths.asr} + {paths.vad}")
