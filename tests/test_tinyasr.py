@@ -341,3 +341,211 @@ def test_build_requires_toolchain(monkeypatch) -> None:
 def test_runtime_status_mentions_backend(tmp_path) -> None:
     backend = _backend(tmp_path, FakeCDLL())
     assert backend.runtime_status().startswith("backend=tinyasr")
+
+
+# --- regression: setup recovers from broken libraries (PR #73 review B1) ---
+
+
+def _fake_cdll_by_content(path: str) -> FakeCDLL:
+    content = Path(path).read_bytes()
+    if content == b"broken":
+        raise OSError("invalid ELF header")
+    if content == b"old-api":
+        return FakeCDLL(version=TINYASR_API_VERSION - 1)
+    return FakeCDLL()
+
+
+@pytest.fixture
+def setup_env(monkeypatch, tmp_path):
+    builds: list[Path] = []
+
+    def fake_build(*, log=print) -> Path:
+        destination = tinyasr_artifact.tinyasr_default_library_path()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"good")
+        builds.append(destination)
+        return destination
+
+    monkeypatch.setattr(ctypes, "CDLL", _fake_cdll_by_content)
+    monkeypatch.setattr(tinyasr_artifact, "build_tinyasr_library", fake_build)
+    monkeypatch.setattr(
+        tinyasr_artifact, "ensure_tinyasr_models", lambda language: _fake_paths(tmp_path)(language)
+    )
+    return builds
+
+
+@pytest.mark.parametrize("content", [b"broken", b"old-api"])
+def test_setup_rebuilds_unusable_default_library(setup_env, content, capsys) -> None:
+    lib = tinyasr_artifact.tinyasr_default_library_path()
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(content)
+
+    assert tinyasr_artifact._main(["setup"]) == 0
+    assert setup_env == [lib]
+    assert lib.read_bytes() == b"good"
+    assert "rebuilding" in capsys.readouterr().out
+    TinyASRLibrary.load()  # the error that sent the user to setup is gone
+
+
+def test_setup_keeps_valid_default_library(setup_env, capsys) -> None:
+    lib = tinyasr_artifact.tinyasr_default_library_path()
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"good")
+
+    assert tinyasr_artifact._main(["setup"]) == 0
+    assert setup_env == []
+    assert "already built" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [b"broken", b"old-api", None])
+def test_setup_never_overwrites_explicit_library(
+    setup_env, tmp_path, monkeypatch, content, capsys
+) -> None:
+    explicit = tmp_path / "custom" / "libtinyasr.so"
+    if content is not None:
+        explicit.parent.mkdir()
+        explicit.write_bytes(content)
+    monkeypatch.setenv("PTARMIGAN_TINYASR_LIB", str(explicit))
+
+    assert tinyasr_artifact._main(["setup"]) == 1
+    assert setup_env == []
+    if content is not None:
+        assert explicit.read_bytes() == content
+    err = capsys.readouterr().err
+    assert str(explicit) in err
+    assert "unset PTARMIGAN_TINYASR_LIB" in err
+    assert "never overwritten" in err
+
+
+def test_setup_accepts_valid_explicit_library(setup_env, tmp_path, monkeypatch) -> None:
+    explicit = tmp_path / "libtinyasr.so"
+    explicit.write_bytes(b"good")
+    monkeypatch.setenv("PTARMIGAN_TINYASR_LIB", str(explicit))
+    assert tinyasr_artifact._main(["setup"]) == 0
+    assert setup_env == []
+
+
+def test_load_error_for_explicit_library_points_to_unset(tmp_path, monkeypatch) -> None:
+    explicit = tmp_path / "libtinyasr.so"
+    explicit.write_bytes(b"broken")
+    monkeypatch.setenv("PTARMIGAN_TINYASR_LIB", str(explicit))
+    monkeypatch.setattr(ctypes, "CDLL", _fake_cdll_by_content)
+    with pytest.raises(RuntimeError, match="unset PTARMIGAN_TINYASR_LIB"):
+        TinyASRLibrary.load()
+
+
+def test_build_installs_by_replacing_file(tinyasr_home, monkeypatch) -> None:
+    source = tinyasr_home / "src" / TINYASR_DEFAULT_REF
+    (source / "target" / "release").mkdir(parents=True)
+    (source / "Cargo.toml").write_text("[package]\n")
+    (source / "target" / "release" / tinyasr_artifact.tinyasr_library_filename()).write_bytes(
+        b"new"
+    )
+    destination = tinyasr_artifact.tinyasr_default_library_path()
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"old")
+    old_inode = destination.stat().st_ino
+    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(tinyasr_artifact.subprocess, "run", lambda *a, **k: None)
+
+    assert tinyasr_artifact.build_tinyasr_library(log=lambda _: None) == destination
+    assert destination.read_bytes() == b"new"
+    assert destination.stat().st_ino != old_inode
+    assert list(destination.parent.iterdir()) == [destination]
+
+
+# --- regression: dot-only refs must not escape the cache (PR #73 review B2) ---
+
+
+@pytest.mark.parametrize("ref", [".", "..", "...", "...."])
+def test_dot_only_ref_is_rejected(ref) -> None:
+    with pytest.raises(ValueError, match="PTARMIGAN_TINYASR_REF"):
+        tinyasr_artifact._safe_ref_dir(ref)
+
+
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [("main", "main"), ("v1.2", "v1.2"), ("../x", ".._x"), ("feature/a", "feature_a")],
+)
+def test_safe_ref_dir_is_single_segment(ref, expected) -> None:
+    assert tinyasr_artifact._safe_ref_dir(ref) == expected
+
+
+@pytest.mark.parametrize("ref", [".", ".."])
+def test_build_with_dot_ref_deletes_nothing(tinyasr_home, monkeypatch, ref) -> None:
+    sentinels = [
+        tinyasr_home / "models" / TINYASR_DEFAULT_REF / "ja.tzf",
+        tinyasr_home / "lib" / TINYASR_DEFAULT_REF / "libtinyasr.so",
+        tinyasr_home / "src" / TINYASR_DEFAULT_REF / "keep.txt",
+    ]
+    for path in sentinels:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"keep")
+    monkeypatch.setenv("PTARMIGAN_TINYASR_REF", ref)
+    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    runs: list[object] = []
+    monkeypatch.setattr(tinyasr_artifact.subprocess, "run", lambda *a, **k: runs.append(a))
+
+    with pytest.raises(ValueError, match="PTARMIGAN_TINYASR_REF"):
+        tinyasr_artifact.build_tinyasr_library(log=lambda _: None)
+    assert all(path.read_bytes() == b"keep" for path in sentinels)
+    assert runs == []
+
+
+def test_dot_ref_setup_fails_cleanly(tinyasr_home, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("PTARMIGAN_TINYASR_REF", "..")
+    # The ref is rejected before the toolchain check, so the user sees the real cause.
+    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: None)
+    assert tinyasr_artifact.find_tinyasr_library() is None
+    assert tinyasr_cached_model_paths("ja") is None
+    assert tinyasr_artifact._main(["setup"]) == 1
+    assert "PTARMIGAN_TINYASR_REF" in capsys.readouterr().err
+    assert not tinyasr_home.exists()
+
+
+def test_rmtree_guard_refuses_outside_targets(tmp_path) -> None:
+    parent = tmp_path / "src"
+    inside = parent / "ref"
+    inside.mkdir(parents=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+
+    for target in (parent, parent / ".", parent / "..", outside, parent / ".." / "other"):
+        with pytest.raises(RuntimeError, match="Refusing to delete"):
+            tinyasr_artifact._rmtree_within(target, parent)
+    assert parent.is_dir() and outside.is_dir()
+
+    tinyasr_artifact._rmtree_within(inside, parent)
+    assert not inside.exists() and parent.is_dir()
+
+
+# --- non-blocking review items ---
+
+
+def test_model_load_failure_suggests_clearing_cache(tmp_path) -> None:
+    backend = _backend(tmp_path, FakeCDLL(load_error=b"bad TZF magic"))
+    with pytest.raises(RuntimeError) as excinfo:
+        backend.preflight_model()
+    message = str(excinfo.value)
+    assert "bad TZF magic" in message
+    assert f"delete {tinyasr_models_dir()}" in message
+    assert "tinyasr_artifact setup" in message
+
+
+def test_uppercase_language_is_normalized(tmp_path) -> None:
+    assert parse_stt_model("tinyasr:JA") == ("tinyasr", "ja")
+    assert parse_stt_model("tinyasr:UZ-Cyrl") == ("tinyasr", "uz-Cyrl")
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('language = "ja"\n[stt]\nmodel = "tinyasr:JA"\n', encoding="utf-8")
+    assert load_config(config_path).stt.model == "tinyasr:ja"
+
+    cdll = FakeCDLL()
+    backend = TinyASRSTTBackend(
+        language=" JA ",
+        library_loader=lambda: TinyASRLibrary(cdll),
+        model_fetcher=_fake_paths(tmp_path),
+        trailing_silence_seconds=0.0,
+    )
+    backend.transcribe(np.zeros(1600, dtype=np.float32), 16000)
+    assert cdll.languages == [b"ja"]
+    assert "language=ja" in backend.backend_summary()

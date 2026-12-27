@@ -89,18 +89,29 @@ def _model_file_stems() -> list[str]:
     )
 
 
-def resolve_tinyasr_model_file(language: str) -> str:
-    """Map a language code (``ja``, ``uz-Cyrl``...) to the upstream gzipped model file.
+def normalize_tinyasr_language(language: str) -> str:
+    """Canonicalize a language code: ``JA`` -> ``ja``, ``UZ-Cyrl`` -> ``uz-Cyrl``.
 
-    A file named after the language alone wins over a multi-language file; otherwise
-    the first file (alphabetically) listing the language is used.
+    The primary subtag is lowercased (upstream language codes are lowercase); any
+    script/region subtags are kept as written.
     """
     code = language.strip()
     if not code or any(sep in code for sep in ",; \t"):
         raise ValueError(
             f"TinyASR takes exactly one language code (example: tinyasr:ja); got {language!r}"
         )
-    base = code.split("-", 1)[0].lower()
+    base, sep, rest = code.partition("-")
+    return f"{base.lower()}{sep}{rest}"
+
+
+def resolve_tinyasr_model_file(language: str) -> str:
+    """Map a language code (``ja``, ``uz-Cyrl``...) to the upstream gzipped model file.
+
+    A file named after the language alone wins over a multi-language file; otherwise
+    the first file (alphabetically) listing the language is used.
+    """
+    code = normalize_tinyasr_language(language)
+    base = code.split("-", 1)[0]
     stems = _model_file_stems()
     if base in stems:
         return f"{base}.tzf.gz"
@@ -141,7 +152,24 @@ def tinyasr_home() -> Path:
 
 
 def _safe_ref_dir(ref: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in ref)
+    """Turn a git ref into a single, non-traversing directory name."""
+    name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in ref)
+    if not name.strip("."):
+        # "", ".", ".." (and other dot-only names) would resolve to a parent directory.
+        raise ValueError(
+            f"{TINYASR_REF_ENV}={ref!r} is not a usable git ref; set it to a commit, tag "
+            f"or branch name, or unset it to use the pinned {TINYASR_DEFAULT_REF[:12]}"
+        )
+    return name
+
+
+def _rmtree_within(target: Path, parent: Path) -> None:
+    """Delete ``target`` only if it resolves strictly inside ``parent``."""
+    resolved_parent = parent.resolve()
+    resolved = target.resolve()
+    if resolved == resolved_parent or not resolved.is_relative_to(resolved_parent):
+        raise RuntimeError(f"Refusing to delete {target}: it is not inside {parent}")
+    shutil.rmtree(resolved)
 
 
 def tinyasr_models_dir() -> Path:
@@ -160,12 +188,17 @@ def tinyasr_default_library_path() -> Path:
     return tinyasr_home() / "lib" / _safe_ref_dir(tinyasr_ref()) / tinyasr_library_filename()
 
 
-def find_tinyasr_library() -> Path | None:
+def tinyasr_explicit_library_path() -> Path | None:
+    """Library path set via ``PTARMIGAN_TINYASR_LIB`` (whether or not it exists)."""
     explicit = os.environ.get(TINYASR_LIB_ENV, "").strip()
-    if explicit:
-        path = Path(explicit).expanduser()
-        return path if path.is_file() else None
-    path = tinyasr_default_library_path()
+    return Path(explicit).expanduser() if explicit else None
+
+
+def find_tinyasr_library() -> Path | None:
+    try:
+        path = tinyasr_explicit_library_path() or tinyasr_default_library_path()
+    except ValueError:  # unusable PTARMIGAN_TINYASR_REF; setup reports why
+        return None
     return path if path.is_file() else None
 
 
@@ -176,6 +209,29 @@ def tinyasr_setup_guidance() -> str:
         f"`{TINYASR_SETUP_COMMAND}` (or `bash scripts/setup-tinyasr.sh`; requires git and a "
         f"Rust toolchain >= 1.85), or set {TINYASR_LIB_ENV} to a prebuilt "
         f"{tinyasr_library_filename()}."
+    )
+
+
+def tinyasr_library_repair_guidance() -> str:
+    """How to recover from a library that exists but cannot be used."""
+    explicit = tinyasr_explicit_library_path()
+    if explicit is not None:
+        return (
+            f"The library comes from {TINYASR_LIB_ENV}={explicit} and is never overwritten "
+            f"by setup. Point {TINYASR_LIB_ENV} at a working {tinyasr_library_filename()}, "
+            f"or unset it (`unset {TINYASR_LIB_ENV}`) and run `{TINYASR_SETUP_COMMAND}` "
+            "to build the pinned upstream."
+        )
+    return (
+        f"Rebuild it with `{TINYASR_SETUP_COMMAND}` (setup re-checks the existing library "
+        "and rebuilds it when it cannot be loaded)."
+    )
+
+
+def tinyasr_model_cache_guidance() -> str:
+    return (
+        f"If the cached model files are corrupted, delete {tinyasr_models_dir()} and run "
+        f"`{TINYASR_SETUP_COMMAND}` to download them again."
     )
 
 
@@ -190,7 +246,10 @@ def _uncompressed_name(gz_name: str) -> str:
 
 
 def tinyasr_cached_model_paths(language: str) -> TinyASRModelPaths | None:
-    model_dir = tinyasr_models_dir()
+    try:
+        model_dir = tinyasr_models_dir()
+    except ValueError:  # unusable PTARMIGAN_TINYASR_REF; fetching reports why
+        return None
     asr = model_dir / _uncompressed_name(resolve_tinyasr_model_file(language))
     vad = model_dir / _uncompressed_name(TINYASR_VAD_FILE)
     try:
@@ -269,18 +328,19 @@ def ensure_tinyasr_models(
 
 def build_tinyasr_library(*, log: Callable[[str], None] = print) -> Path:
     """Clone the pinned upstream and build the C API as a shared library."""
+    ref = tinyasr_ref()
+    sources_root = tinyasr_home() / "src"
+    source = sources_root / _safe_ref_dir(ref)  # validates the ref before anything else
     for tool in ("git", "cargo"):
         if shutil.which(tool) is None:
             raise RuntimeError(
                 f"`{tool}` is required to build TinyASR. Install git and a Rust toolchain "
                 "(https://rustup.rs) and retry."
             )
-    ref = tinyasr_ref()
-    source = tinyasr_home() / "src" / _safe_ref_dir(ref)
     if not (source / "Cargo.toml").is_file():
-        source.parent.mkdir(parents=True, exist_ok=True)
+        sources_root.mkdir(parents=True, exist_ok=True)
         if source.exists():
-            shutil.rmtree(source)
+            _rmtree_within(source, sources_root)
         url = f"https://github.com/{tinyasr_repo()}.git"
         log(f"Fetching {url} @ {ref}")
         source.mkdir()
@@ -318,9 +378,55 @@ def build_tinyasr_library(*, log: Callable[[str], None] = print) -> Path:
         raise RuntimeError(f"TinyASR build finished but {built} was not produced")
     destination = tinyasr_default_library_path()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built, destination)
+    # Install via rename so a (possibly loaded) previous library is replaced, not
+    # rewritten in place.
+    staged = destination.with_name(f".{destination.name}.tmp")
+    shutil.copy2(built, staged)
+    os.replace(staged, destination)
     log(f"Installed {destination}")
     return destination
+
+
+def _library_problem(path: Path) -> str | None:
+    """Load ``path`` like the backend does; return why it is unusable, or None."""
+    from ptarmigan_flow.stt.tinyasr import TinyASRLibrary
+
+    try:
+        TinyASRLibrary.load(path)
+    except RuntimeError as exc:
+        # Drop the generic repair hint; callers print context-specific guidance.
+        return str(exc).replace(tinyasr_library_repair_guidance(), "").strip()
+    return None
+
+
+def _setup_library() -> bool:
+    """Ensure a loadable library exists; rebuild the default one if it is broken."""
+    explicit = tinyasr_explicit_library_path()
+    if explicit is not None:
+        if explicit.is_file():
+            problem = _library_problem(explicit)
+        else:
+            problem = f"{explicit} does not exist"
+        if problem is None:
+            print(f"library: {explicit} (from {TINYASR_LIB_ENV})")
+            return True
+        print(f"error: {TINYASR_LIB_ENV} library is not usable: {problem}", file=sys.stderr)
+        print(tinyasr_library_repair_guidance(), file=sys.stderr)
+        return False
+
+    existing = find_tinyasr_library()
+    if existing is not None:
+        problem = _library_problem(existing)
+        if problem is None:
+            print(f"library: {existing} (already built)")
+            return True
+        print(f"library: {existing} is not usable, rebuilding ({problem})")
+    built = build_tinyasr_library()
+    problem = _library_problem(built)
+    if problem is not None:
+        print(f"error: rebuilt library is still not usable: {problem}", file=sys.stderr)
+        return False
+    return True
 
 
 def _main(argv: list[str]) -> int:
@@ -334,13 +440,15 @@ def _main(argv: list[str]) -> int:
         print(f"library: {library or 'missing'}")
         print(f"models: {tinyasr_models_dir()}")
         return 0 if library else 1
-    if find_tinyasr_library() is None:
-        build_tinyasr_library()
-    else:
-        print(f"library: {find_tinyasr_library()} (already built)")
-    for language in argv[1:] or ["ja"]:
-        paths = ensure_tinyasr_models(language)
-        print(f"models[{language}]: {paths.asr} + {paths.vad}")
+    try:
+        if not _setup_library():
+            return 1
+        for language in argv[1:] or ["ja"]:
+            paths = ensure_tinyasr_models(language)
+            print(f"models[{language}]: {paths.asr} + {paths.vad}")
+    except (RuntimeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(f"machine: {platform.system()} {platform.machine()}")
     return 0
 

@@ -27,8 +27,11 @@ from ptarmigan_flow.stt.tinyasr_artifact import (
     TINYASR_LICENSE,
     ensure_tinyasr_models,
     find_tinyasr_library,
+    normalize_tinyasr_language,
     resolve_tinyasr_model_file,
     tinyasr_is_pinned,
+    tinyasr_library_repair_guidance,
+    tinyasr_model_cache_guidance,
     tinyasr_ref,
     tinyasr_setup_guidance,
 )
@@ -79,7 +82,8 @@ class TinyASRLibrary:
             library = cls(ctypes.CDLL(str(resolved)))
         except (OSError, AttributeError) as exc:
             raise RuntimeError(
-                f"Failed to load TinyASR library {resolved}: {exc}. {tinyasr_setup_guidance()}"
+                f"Failed to load TinyASR library {resolved}: {exc}. "
+                f"{tinyasr_library_repair_guidance()}"
             ) from exc
         version = int(library.tinyasr_version())
         if version != TINYASR_API_VERSION:
@@ -88,7 +92,7 @@ class TinyASRLibrary:
                 f"this backend targets version {TINYASR_API_VERSION}"
             )
             if tinyasr_is_pinned():
-                raise RuntimeError(f"{message}. Rebuild it: {tinyasr_setup_guidance()}")
+                raise RuntimeError(f"{message}. {tinyasr_library_repair_guidance()}")
             LOGGER.warning("%s (custom ref %s)", message, tinyasr_ref())
         return library
 
@@ -139,10 +143,11 @@ class TinyASRSTTBackend(SpeechToTextBackend):
         library_loader=TinyASRLibrary.load,
         model_fetcher=ensure_tinyasr_models,
     ) -> None:
+        language = normalize_tinyasr_language(language)
         resolve_tinyasr_model_file(language)
         if not math.isfinite(trailing_silence_seconds):
             raise ValueError("TinyASR requires finite trailing_silence_seconds")
-        self._language = language.strip()
+        self._language = language
         self._trailing_silence = max(0.0, min(1.0, trailing_silence_seconds))
         self._beam = max(0, int(beam))
         self._threads = threads if threads is not None else min(_MAX_THREADS, os.cpu_count() or 1)
@@ -171,7 +176,10 @@ class TinyASRSTTBackend(SpeechToTextBackend):
             )
             if not models:
                 reason = err.value.decode("utf-8", errors="replace") or "unknown error"
-                raise RuntimeError(f"TinyASR failed to load {paths.asr.name}: {reason}")
+                raise RuntimeError(
+                    f"TinyASR failed to load {paths.asr.name}: {reason}. "
+                    f"{tinyasr_model_cache_guidance()}"
+                )
             if self._threads > 1:
                 lib.tinyasr_set_threads(models, self._threads)
             self._lib = lib

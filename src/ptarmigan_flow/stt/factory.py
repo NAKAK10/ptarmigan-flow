@@ -37,8 +37,12 @@ def parse_stt_model(model: str) -> tuple[str, str]:
     if prefix in {"haas", "kanaria"}:
         resolve_runtime_model_id(prefix=prefix, model_id=model_id, macos_arm64=False)
     if prefix == "tinyasr":
-        from ptarmigan_flow.stt.tinyasr_artifact import resolve_tinyasr_model_file
+        from ptarmigan_flow.stt.tinyasr_artifact import (
+            normalize_tinyasr_language,
+            resolve_tinyasr_model_file,
+        )
 
+        model_id = normalize_tinyasr_language(model_id)
         resolve_tinyasr_model_file(model_id)
     return prefix, model_id
 
