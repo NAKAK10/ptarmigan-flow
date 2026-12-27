@@ -111,6 +111,7 @@ from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
 from ptarmigan_flow.stt.haas_runtime import SpeechCppRuntime, find_speech_executable
 from ptarmigan_flow.stt.haas_worker import worker_idle_seconds
 from ptarmigan_flow.stt.model_catalog import (
+    CatalogEntry,
     search_hub_models,
     verified_model_entries,
 )
@@ -119,6 +120,11 @@ from ptarmigan_flow.stt.model_families import (
     WHISPER_HF_MODEL_ID,
     resolve_runtime_model_id,
     validate_stt_language,
+)
+from ptarmigan_flow.stt.tinyasr_artifact import (
+    tinyasr_token_after_language_change,
+    tinyasr_token_for_language,
+    tinyasr_token_language,
 )
 from ptarmigan_flow.text_processing.interfaces import TextPostProcessor
 from ptarmigan_flow.text_processing.llm import LLMPostProcessor
@@ -979,8 +985,29 @@ def cmd_download_model(args: argparse.Namespace) -> int:
     return 0
 
 
-def _stt_model_presets() -> list[str]:
-    return [entry.token for entry in verified_model_entries()]
+def _stt_model_entries(language: str, current_model: str = "") -> list[CatalogEntry]:
+    """Verified presets; of the TinyASR models, only the configured language's and the current."""
+    shown = {tinyasr_token_for_language(language), current_model}
+    return [
+        entry
+        for entry in verified_model_entries()
+        if entry.backend != "tinyasr" or entry.token in shown
+    ]
+
+
+def _stt_model_presets(language: str = "en", current_model: str = "") -> list[str]:
+    return [entry.token for entry in _stt_model_entries(language, current_model)]
+
+
+def _print_tinyasr_language_note(config: object) -> None:
+    spoken = tinyasr_token_language(config.stt.model)
+    if spoken and spoken != config.language.split("-", 1)[0].lower():
+        print(
+            _yellow(
+                f"Note: {config.stt.model} recognizes only '{spoken}', but language = "
+                f"'{config.language}'. Run `pflow config language` to change it."
+            )
+        )
 
 
 def _cmd_list_model_hub_search(args: argparse.Namespace, query: str) -> int:
@@ -1084,7 +1111,7 @@ def cmd_list_model(args: argparse.Namespace) -> int:
     config = load_config(config_path)
     current_model = _stt_model_from_config(config)
 
-    model_choices = [*_stt_model_presets(), "custom"]
+    model_choices = [*_stt_model_presets(config.language, current_model), "custom"]
     default_choice: int | None = None
 
     print(f"Config: {config_path}")
@@ -1159,6 +1186,7 @@ def cmd_list_model(args: argparse.Namespace) -> int:
     write_config(config_path, config)
     print(_green(f"Updated config: {config_path}"))
     print(f"stt.model = {config.stt.model}")
+    _print_tinyasr_language_note(config)
     return 0
 
 
@@ -1536,8 +1564,8 @@ def _format_secret_state(secret: str | None) -> str:
     return "SET"
 
 
-def _prompt_stt_model(current: str) -> str:
-    entries = verified_model_entries()
+def _prompt_stt_model(current: str, language: str) -> str:
+    entries = _stt_model_entries(language, current)
     preset_tokens = [entry.token for entry in entries]
     choices = [(entry.token, f"{entry.description} [verified]") for entry in entries]
     choices.append(("custom", "Enter a custom <backend>:<model> token."))
@@ -1651,7 +1679,8 @@ def _edit_audio_section(config: object) -> None:
 
 
 def _edit_stt_section(config: object) -> None:
-    config.stt.model = _prompt_stt_model(config.stt.model)
+    config.stt.model = _prompt_stt_model(config.stt.model, config.language)
+    _print_tinyasr_language_note(config)
     config.stt.idle_shutdown_seconds = _prompt_float(
         "stt.idle_shutdown_seconds",
         float(config.stt.idle_shutdown_seconds),
@@ -1670,8 +1699,24 @@ def _edit_stt_section(config: object) -> None:
 def _edit_language_section(config: object) -> None:
     if config.stt.model.startswith("haas:"):
         config.language = _prompt_language(config.language, allow_auto=True)
-    else:
-        config.language = _prompt_language(config.language)
+        return
+    while True:
+        language = _prompt_language(config.language)
+        if language == config.language:
+            return
+        model = tinyasr_token_after_language_change(config.stt.model, language)
+        if model is not None:
+            break
+        print(
+            f"TinyASR has no model for language {language!r}. Choose another language, or "
+            "cancel and select another model with `pflow list model` first."
+        )
+    config.language = language
+    if model != config.stt.model:
+        config.stt.model = model
+        print(f"stt.model = {model} (TinyASR follows the language)")
+        if not model_download.is_model_downloaded(model):
+            print(f"Download it with `pflow download-model --model {model}`.")
 
 
 def _edit_model_section(config: object) -> None:

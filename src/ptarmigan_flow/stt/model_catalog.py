@@ -16,7 +16,8 @@ from ptarmigan_flow.stt.model_families import (
     WHISPER_HF_MODEL_ID,
 )
 
-TINYASR_JA_MODEL_TOKEN = "tinyasr:ja"
+# Languages offered in Settings: name and download size (MB) of the TinyASR model.
+_TINYASR_PRESETS = {"en": ("English", "33"), "ja": ("Japanese", "39"), "zh": ("Chinese", "37")}
 
 HUB_SEARCH_BACKENDS = ("granite", "mlx", "voxtral", "vllm")
 
@@ -34,6 +35,23 @@ class CatalogEntry:
     description: str
     verified: bool
     source: str
+
+
+def tinyasr_model_entry(language: str) -> CatalogEntry:
+    """Entry for one TinyASR language; codes outside the presets keep the code as name."""
+    name, size = _TINYASR_PRESETS.get(language, (language, "30-39"))
+    return CatalogEntry(
+        token=f"tinyasr:{language}",
+        backend="tinyasr",
+        label=f"TinyASR {name} (INT4)",
+        description=(
+            f"{name} only. GPL-3.0-or-later; not bundled. Download fetches a {size} MB model "
+            "and, the first time, builds the library on this machine (needs git, a C "
+            "toolchain and Rust 1.85 or later)."
+        ),
+        verified=language in _TINYASR_PRESETS,
+        source="preset",
+    )
 
 
 def verified_model_entries() -> list[CatalogEntry]:
@@ -122,18 +140,7 @@ def verified_model_entries() -> list[CatalogEntry]:
             verified=True,
             source="preset",
         ),
-        CatalogEntry(
-            token=TINYASR_JA_MODEL_TOKEN,
-            backend="tinyasr",
-            label="TinyASR Japanese (INT4)",
-            description=(
-                "Japanese only. GPL-3.0-or-later; not bundled. Download fetches a "
-                "39 MB model and builds the library on this machine (needs git, a C "
-                "toolchain and Rust 1.85 or later)."
-            ),
-            verified=True,
-            source="preset",
-        ),
+        *(tinyasr_model_entry(language) for language in _TINYASR_PRESETS),
     ]
 
 

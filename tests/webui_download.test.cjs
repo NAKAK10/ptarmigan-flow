@@ -179,3 +179,85 @@ test('progress received before start response and completion away from settings 
   assert.equal(h.run('state.models[0].downloaded'), true);
   assert.equal(h.run('renders'), 0);
 });
+
+function tinyASR({ model = 'tinyasr:ja', language = 'ja' } = {}) {
+  const h = setup();
+  h.run(`
+    state.settings = { model: '${model}', language: '${language}' };
+    state.models = [{ token: 'a' }, ...['en', 'ja', 'zh', 'ko'].map(language =>
+      ({ token: 'tinyasr:' + language, backend: 'tinyasr', language, downloaded: language === 'ja' }))];
+    Object.assign(state.strings, {
+      settings_model_downloaded_badge: 'Downloaded badge',
+      selected_model_download_required_message: 'Needs download',
+      settings_tinyasr_unsupported_message: 'Unsupported language',
+      settings_tinyasr_other_language_note: 'Selected is {token}',
+    });
+  `);
+  return Object.assign(h, {
+    language: code => h.run(`settingsDraft.language = '${code}'; followTinyASRLanguage('${code}')`),
+    model: () => h.run('settingsValues().model'),
+    card: () => h.run('modelCards().slice(1).map(m => renderModelCard(m, settingsValues().model)).join("")'),
+  });
+}
+
+test('one TinyASR card follows the unsaved language together with a selected model', () => {
+  const h = tinyASR();
+  assert.equal(h.run('modelCards().length'), 2);
+  assert.match(h.card(), /model-card selected" data-select-model="tinyasr:ja"[\s\S]*Downloaded badge/);
+  h.language('en');
+  assert.equal(h.model(), 'tinyasr:en');
+  assert.match(h.card(), /selected" data-select-model="tinyasr:en"[\s\S]*Needs download[\s\S]*data-download-model="tinyasr:en"/);
+  assert.doesNotMatch(h.card(), /tinyasr:ja|Downloaded badge/);
+  assert.equal(h.requests.length, 0); // Never downloads on its own.
+  h.language('ja');
+  assert.equal(h.model(), 'tinyasr:ja');
+});
+
+test('another selected model is not changed by the language', () => {
+  const h = tinyASR({ model: 'a' });
+  h.language('en');
+  assert.equal(h.model(), 'a');
+  assert.match(h.card(), /data-select-model="tinyasr:en"/);
+  assert.doesNotMatch(h.card(), /Needs download|Selected is/);
+});
+
+test('a language without a model can be neither selected nor downloaded', () => {
+  const h = tinyASR();
+  h.language('auto');
+  assert.match(h.card(), /aria-disabled="true"[\s\S]*Unsupported language[\s\S]*Selected is tinyasr:ja/);
+  assert.doesNotMatch(h.card(), /data-select-model|data-download-model|role="button"/);
+  h.language('zh');
+  assert.equal(h.model(), 'tinyasr:zh');
+});
+
+test('a mismatch from config.toml is shown, kept, and restored with its language', () => {
+  const h = tinyASR({ model: 'tinyasr:ko', language: 'en' });
+  assert.equal(h.model(), 'tinyasr:ko');
+  assert.match(h.card(), /data-select-model="tinyasr:en"[\s\S]*Selected is tinyasr:ko/);
+  assert.doesNotMatch(h.card(), /model-card selected/);
+  h.language('ja');
+  assert.equal(h.model(), 'tinyasr:ja');
+  h.language('en');
+  assert.equal(h.model(), 'tinyasr:ko');
+});
+
+test('download progress, failure and completion stay with their own language', async () => {
+  const h = tinyASR();
+  h.language('en');
+  const started = h.click('tinyasr:en');
+  h.reply(0, { started: true });
+  await started;
+  h.push('progress', 'tinyasr:en', { fraction: 0.42 });
+  assert.match(h.card(), /42%/);
+  h.language('zh');
+  assert.doesNotMatch(h.card(), /42%|progressbar/);
+  assert.match(h.card(), /Another download is in progress[\s\S]*data-download-model="tinyasr:zh" disabled/);
+  h.push('error', 'tinyasr:en', { message: 'Broken' });
+  assert.doesNotMatch(h.card(), /Broken|disabled/);
+  h.language('en');
+  assert.match(h.card(), /Broken/);
+  h.push('done', 'tinyasr:en');
+  assert.match(h.card(), /Download complete/);
+  h.language('zh');
+  assert.doesNotMatch(h.card(), /Download complete/);
+});

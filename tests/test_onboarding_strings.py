@@ -194,6 +194,8 @@ REQUIRED_KEYS = {
     "settings_model_label",
     "settings_model_preparing_message",
     "settings_model_retry_button",
+    "settings_tinyasr_unsupported_message",
+    "settings_tinyasr_other_language_note",
     "settings_models_section_title",
     "settings_no_models_message",
     "settings_open_config_button",

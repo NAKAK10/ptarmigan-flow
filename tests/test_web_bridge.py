@@ -15,7 +15,7 @@ from ptarmigan_flow.config import (
 from ptarmigan_flow.corrections_editor_model import CorrectionsEditorModel
 from ptarmigan_flow.onboarding_flow import OnboardingFlow
 from ptarmigan_flow.permissions import PermissionReport
-from ptarmigan_flow.stt.model_catalog import CatalogEntry
+from ptarmigan_flow.stt.model_catalog import CatalogEntry, verified_model_entries
 from ptarmigan_flow.web_bridge import BridgeDependencies, WebBridgeDispatcher, handle_action
 
 
@@ -1160,3 +1160,79 @@ def test_download_model_reports_already_downloaded_without_calling_dependency(
 
     assert result == {"started": False, "already_downloaded": True}
     assert calls == []
+
+
+def _tinyasr_dispatcher(tmp_path: Path, model: str, language: str) -> WebBridgeDispatcher:
+    _write_config(tmp_path / "config.toml", model=model, language=language)
+    entries = [_entry(), *(e for e in verified_model_entries() if e.backend == "tinyasr")]
+    return _dispatcher(tmp_path, models=entries)
+
+
+@pytest.mark.parametrize(
+    ("model", "language", "code", "expected"),
+    [
+        ("tinyasr:ja", "ja", "en", "tinyasr:en"),
+        ("tinyasr:en", "en", "zh", "tinyasr:zh"),
+        # Already recognizes the chosen language.
+        ("tinyasr:ja", "en", "ja", "tinyasr:ja"),
+        # Confirming the saved language is not a change.
+        ("tinyasr:ko", "en", "en", "tinyasr:ko"),
+        ("moonshine:tiny", "ja", "en", "moonshine:tiny"),
+    ],
+)
+def test_onboarding_language_moves_tinyasr_model(tmp_path, model, language, code, expected) -> None:
+    dispatcher = _tinyasr_dispatcher(tmp_path, model, language)
+
+    dispatcher.handle_action("chooseLanguage", {"code": code})
+
+    config = load_config(tmp_path / "config.toml")
+    assert (config.stt.model, config.language) == (expected, code)
+
+
+@pytest.mark.parametrize(
+    ("model", "language"),
+    [("tinyasr:ja", "en"), ("tinyasr:ko", "ja"), ("tinyasr:ko", "ko"), ("moonshine:tiny", "ko")],
+)
+def test_saving_other_settings_keeps_model_and_language_from_config(
+    tmp_path, model, language
+) -> None:
+    dispatcher = _tinyasr_dispatcher(tmp_path, model, language)
+    state = dispatcher.handle_action("getState", {})
+    if model.startswith("tinyasr:"):
+        assert model in [entry["token"] for entry in state["models"]]
+
+    result = dispatcher.handle_action("saveSettings", {**state["settings"], "hotkey": "left_alt"})
+
+    assert result["saved"] is True
+    config = load_config(tmp_path / "config.toml")
+    assert (config.stt.model, config.language) == (model, language)
+    assert config.hotkey.key == "left_alt"
+
+
+@pytest.mark.parametrize(
+    ("model", "language"), [("tinyasr:ja", "zh"), ("tinyasr:en", "ja"), ("tinyasr:ja", "auto")]
+)
+def test_save_rejects_new_tinyasr_language_mismatch(tmp_path, model, language) -> None:
+    dispatcher = _tinyasr_dispatcher(tmp_path, "moonshine:tiny", "ja")
+    before = (tmp_path / "config.toml").read_bytes()
+    settings = dispatcher.handle_action("getState", {})["settings"]
+
+    result = dispatcher.handle_action(
+        "saveSettings", {**settings, "model": model, "language": language}
+    )
+
+    assert result["saved"] is False
+    assert result["errors"] == ["language"]
+    assert model in result["message"]
+    assert (tmp_path / "config.toml").read_bytes() == before
+
+
+def test_tinyasr_models_carry_their_language_and_download(tmp_path) -> None:
+    dispatcher = _tinyasr_dispatcher(tmp_path, "tinyasr:ja", "ja")
+    started: list[str] = []
+    dispatcher.deps.start_model_download = lambda token: started.append(token) or True
+
+    models = dispatcher.handle_action("listModels", {})["models"]
+    assert [m["language"] for m in models if m["backend"] == "tinyasr"] == ["en", "ja", "zh"]
+    assert dispatcher.handle_action("downloadModel", {"model": "tinyasr:en"})["started"] is True
+    assert started == ["tinyasr:en"]

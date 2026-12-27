@@ -2756,7 +2756,9 @@ def _restart_daemon(controller) -> None:
     [
         macos_app.COHERE_NANO_MODEL_TOKEN,
         macos_app.KANARIA_MODEL_TOKEN,
-        macos_app.TINYASR_JA_MODEL_TOKEN,
+        "tinyasr:ja",
+        "tinyasr:en",
+        "tinyasr:ko",
     ],
 )
 def test_app_start_waits_for_explicit_download(monkeypatch, model_token) -> None:

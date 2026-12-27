@@ -610,6 +610,23 @@ textarea:focus {
   border-color: var(--accent);
 }
 
+.model-card[aria-disabled="true"] {
+  border-color: var(--border);
+  cursor: default;
+}
+
+.model-card[aria-disabled="true"] h3 {
+  color: var(--muted);
+}
+
+.model-meta[data-tinyasr-note] {
+  color: var(--text);
+}
+
+[data-tinyasr-note]:empty {
+  display: none;
+}
+
 .model-card.selected {
   border-color: var(--accent);
   background: var(--accent-soft);
