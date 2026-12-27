@@ -81,6 +81,11 @@ TINYASR_PINNED_BLOBS: dict[str, str] = {
     "zh.tzf.gz": "ba43ae0609a817720c61a403bf7f7dd3039740b4",
 }
 
+# English is in four files. Upstream offers it only from en-ru-uk (web/index.html, and
+# the English row of benchmark.html); the other three just keep English words inside
+# their own languages.
+_PREFERRED_MODEL_STEMS = {"en": "en-ru-uk"}
+
 ProgressCallback = Callable[[float | None, str], None]
 
 
@@ -108,11 +113,13 @@ def normalize_tinyasr_language(language: str) -> str:
 def resolve_tinyasr_model_file(language: str) -> str:
     """Map a language code (``ja``, ``uz-Cyrl``...) to the upstream gzipped model file.
 
-    A file named after the language alone wins over a multi-language file; otherwise
-    the first file (alphabetically) listing the language is used.
+    A preferred file, then one named after the language alone, wins over the first
+    multi-language file (alphabetically) listing the language.
     """
     code = normalize_tinyasr_language(language)
     base = code.split("-", 1)[0]
+    if base in _PREFERRED_MODEL_STEMS:
+        return f"{_PREFERRED_MODEL_STEMS[base]}.tzf.gz"
     stems = _model_file_stems()
     if base in stems:
         return f"{base}.tzf.gz"
@@ -123,6 +130,35 @@ def resolve_tinyasr_model_file(language: str) -> str:
         f"TinyASR has no model for language {code!r}. Supported language codes: "
         + ", ".join(tinyasr_language_codes())
     )
+
+
+def tinyasr_token_language(model: str) -> str | None:
+    """Primary language a ``tinyasr:<code>`` token recognizes; None for other backends."""
+    prefix, _sep, code = model.strip().partition(":")
+    if prefix.strip().lower() != "tinyasr":
+        return None
+    return code.strip().split("-", 1)[0].lower()
+
+
+def tinyasr_token_for_language(language: str) -> str | None:
+    """Model token for a transcription language, or None when TinyASR has no model.
+
+    Region subtags are dropped (``en-US`` -> ``tinyasr:en``): upstream rejects them.
+    """
+    base = language.strip().split("-", 1)[0].lower()
+    return f"tinyasr:{base}" if base in tinyasr_language_codes() else None
+
+
+def tinyasr_token_after_language_change(model: str, language: str) -> str | None:
+    """The model to use once the user changes the language to ``language``.
+
+    Other backends and a TinyASR model already recognizing the language are returned
+    unchanged; None means TinyASR has no model for the language.
+    """
+    current = tinyasr_token_language(model)
+    if current is None or current == language.strip().split("-", 1)[0].lower():
+        return model
+    return tinyasr_token_for_language(language)
 
 
 def tinyasr_language_codes() -> list[str]:

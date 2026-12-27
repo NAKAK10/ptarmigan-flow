@@ -589,7 +589,7 @@ function renderSettings() {
   const settings = settingsValues();
   const volumePercent = recordingStartSoundVolumePercent(settings);
   const llm = settings.llm_correction || {};
-  const models = state.models || [];
+  const savedLanguage = state.settings?.language;
   return `
     <section class="grid">
       ${saveScreenHeader("settings", "settings_window_title")}
@@ -598,7 +598,7 @@ function renderSettings() {
           <h2>${escapeHtml(t("settings_models_section_title"))}</h2>
         </div>
         <div class="model-list">
-          ${models.map((model) => renderModelCard(model, settings.model)).join("")}
+          ${modelCards().map((model) => renderModelCard(model, settings.model)).join("")}
         </div>
       </div>
       <div class="panel">
@@ -611,6 +611,8 @@ function renderSettings() {
             ["ja", t("language_japanese")],
             ["zh", t("language_chinese")],
             ...(settings.model?.startsWith("haas:") || settings.language === "auto" ? [["auto", t("language_auto")]] : []),
+            // A language set in config.toml is shown as is, not silently replaced on save.
+            ...(savedLanguage && !["en", "ja", "zh", "auto"].includes(savedLanguage) ? [[savedLanguage, savedLanguage]] : []),
           ],
           "settings_language_help",
         )}
@@ -709,7 +711,59 @@ function renderSettings() {
   `;
 }
 
+// TinyASR has one model per language, shown as a single card for the language
+// currently chosen on screen (saved or not).
+function tinyASRModel(language) {
+  const base = String(language || "").split("-")[0].toLowerCase();
+  const matches = (state.models || []).filter(
+    (model) => model.backend === "tinyasr" && model.language === base);
+  // Prefer the saved token when config.toml names a variant such as zh-Hant.
+  return matches.find((model) => model.token === state.settings?.model) || matches[0];
+}
+
+function modelCards() {
+  const models = state.models || [];
+  const first = models.find((model) => model.backend === "tinyasr");
+  return models.filter((model) => model.backend !== "tinyasr" || model === first)
+    .map((model) => model !== first ? model : tinyASRModel(settingsValues().language) ||
+      { backend: "tinyasr", label: "TinyASR (INT4)", description: t("settings_tinyasr_unsupported_message") });
+}
+
+function isTinyASR(token) {
+  return String(token || "").startsWith("tinyasr:");
+}
+
+function tinyASRNote(model, selected, status) {
+  if (isTinyASR(selected) && selected !== model.token) {
+    return t("settings_tinyasr_other_language_note").replace("{token}", selected);
+  }
+  return selected === model.token && status === "idle"
+    ? t("selected_model_download_required_message") : "";
+}
+
+// Changing the language moves a selected TinyASR model along. Going back to the
+// saved language restores the saved model, even if config.toml paired them freely.
+function followTinyASRLanguage(language) {
+  if (!isTinyASR(settingsValues().model)) return;
+  const saved = state.settings;
+  const token = language === saved.language && isTinyASR(saved.model)
+    ? saved.model : tinyASRModel(language)?.token;
+  if (token) settingsDraft.model = token;
+}
+
 function renderModelCard(model, selected) {
+  if (!model.token) {
+    return `
+    <div class="model-card" data-tinyasr-card aria-disabled="true">
+      <div class="model-info">
+        <h3>${escapeHtml(model.label)}</h3>
+        <div class="model-meta">${escapeHtml(model.description)}</div>
+        <div class="model-meta" data-tinyasr-note>${escapeHtml(tinyASRNote(model, selected))}</div>
+      </div>
+    </div>
+  `;
+  }
+  const tinyASR = model.backend === "tinyasr";
   const isSelected = selected === model.token;
   const selectedClass = isSelected ? "selected" : "";
   const download = downloadStates.get(model.token);
@@ -720,15 +774,19 @@ function renderModelCard(model, selected) {
     downloadStates.delete(model.token);
   }
   const status = model.downloaded ? "downloaded" : download?.status || "idle";
+  // The card of a TinyASR language being downloaded can be hidden; say why the
+  // button is disabled instead of showing that language's progress here.
+  const waiting = tinyASR && status === "idle" && isTinyASR(activeDownloadToken);
   return `
-    <div class="model-card ${selectedClass}" data-select-model="${escapeHtml(model.token)}" tabindex="0" role="button">
+    <div class="model-card ${selectedClass}" data-select-model="${escapeHtml(model.token)}" ${tinyASR ? "data-tinyasr-card " : ""}tabindex="0" role="button">
       <div class="model-info">
         <h3>${escapeHtml(model.label)}</h3>
         <div class="model-meta">${escapeHtml(model.description)}</div>
         <div class="model-token">${escapeHtml(model.token)}</div>
+        ${tinyASR ? `<div class="model-meta" data-tinyasr-note>${escapeHtml(tinyASRNote(model, selected, status))}</div>` : ""}
       </div>
       <div class="model-action">
-        <div role="status" aria-live="polite" aria-atomic="true">${renderModelStatus(status, download)}</div>
+        <div role="status" aria-live="polite" aria-atomic="true">${renderModelStatus(waiting ? "busy" : status, download)}</div>
         ${renderModelAction(model, status)}
       </div>
       ${renderModelProgress(status, download)}
@@ -930,7 +988,26 @@ function findModelCardElement(token) {
   );
 }
 
+// The TinyASR card is replaced only when it has to show another language.
+function syncTinyASRCard() {
+  if (!state || route !== "settings") return;
+  const cardEl = app.querySelector("[data-tinyasr-card]");
+  const model = modelCards().find((entry) => entry.backend === "tinyasr");
+  if (!cardEl || !model || (model.token && cardEl.dataset.selectModel === model.token)) return;
+  const template = document.createElement("template");
+  template.innerHTML = renderModelCard(model, settingsValues().model);
+  const nextCard = template.content.firstElementChild;
+  if (cardEl.isEqualNode(nextCard)) return;
+  const hadFocus = cardEl.contains(document.activeElement);
+  cardEl.replaceWith(nextCard);
+  if (model.token) {
+    bindModelCard(nextCard);
+    if (hadFocus) nextCard.focus();
+  }
+}
+
 function updateModelCardsInPlace() {
+  syncTinyASRCard();
   for (const model of state?.models || []) updateModelCardInPlace(model.token);
   updateSpeechCppInPlace();
 }
@@ -975,6 +1052,8 @@ function updateModelCardInPlace(token) {
   const statusEl = cardEl.querySelector('[role="status"]');
   const nextStatus = nextCard.querySelector('[role="status"]');
   if (statusEl.innerHTML !== nextStatus.innerHTML) statusEl.innerHTML = nextStatus.innerHTML;
+  const noteEl = cardEl.querySelector("[data-tinyasr-note]");
+  if (noteEl) noteEl.textContent = nextCard.querySelector("[data-tinyasr-note]").textContent;
   const button = cardEl.querySelector("[data-download-model]");
   const nextButton = nextCard.querySelector("[data-download-model]");
   if (button && nextButton) {
@@ -1139,6 +1218,10 @@ function bindSettings() {
         updateLLMProviderFields(document.getElementById("llm_provider")?.value);
       }
       if (input.id === "llm_mode") updateReadableFormatField();
+      if (input.id === "language") {
+        followTinyASRLanguage(input.value);
+        updateModelCardsInPlace();
+      }
       updateSaveFeedback("settings");
     };
     input.addEventListener("input", remember);

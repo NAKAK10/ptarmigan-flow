@@ -184,15 +184,22 @@ for 75 languages (about 30–39 MB per model). Select it with one language code 
 model id, for example `stt.model = "tinyasr:ja"`. Recognition runs after you finish
 recording (no live incremental text).
 
-In the Mac app, open **Settings**, press **Download** on the TinyASR card, then select
-and save it. Download builds the library on your Mac and fetches the model; it needs the
-Xcode Command Line Tools and [Rust](https://rustup.rs) 1.85 or later, and the card tells
-you what is missing. From the CLI:
+In the Mac app, open **Settings** and choose **Language** (English, Japanese or
+Chinese). The TinyASR card switches to that language's model: press **Download**, then
+select and save it. If TinyASR is already selected, changing the language moves the
+selection too; the new model is never downloaded on its own. The first Download builds
+the library on your Mac and fetches the model; it needs the Xcode Command Line Tools and
+[Rust](https://rustup.rs) 1.85 or later, and the card tells you what is missing. From
+the CLI:
 
 ```bash
+pflow config language                     # a selected TinyASR model follows the language
 pflow download-model --model tinyasr:ja   # same build + download (git, C toolchain, Rust)
-pflow list model                          # choose tinyasr:ja, or set stt.model = "tinyasr:ja" in config.toml
+pflow list model                          # lists TinyASR for the configured language
 ```
+
+Other languages can be set directly, for example `stt.model = "tinyasr:ko"` in
+`config.toml`. English uses the `en-ru-uk` model.
 
 The library is built and models are downloaded into `~/.cache/ptarmigan-flow/tinyasr`
 (override with `PTARMIGAN_TINYASR_HOME`). The TinyASR revision is pinned and model

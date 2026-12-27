@@ -283,6 +283,14 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_model_label": "Model",
         "settings_model_preparing_message": "Preparing download…",
         "settings_model_retry_button": "Retry",
+        "settings_tinyasr_unsupported_message": (
+            "TinyASR is not available for the selected language. "
+            "To use it, choose English, Japanese or Chinese in Language."
+        ),
+        "settings_tinyasr_other_language_note": (
+            "The selected model is {token}, which does not match Language. "
+            "To match them, choose TinyASR for that language or another model."
+        ),
         "settings_models_section_title": "Models",
         "settings_no_models_message": "No bundled speech models are available.",
         "settings_open_config_button": "Open config file",
@@ -611,6 +619,14 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_model_label": "モデル",
         "settings_model_preparing_message": "ダウンロードを準備中…",
         "settings_model_retry_button": "再試行",
+        "settings_tinyasr_unsupported_message": (
+            "TinyASR は選択中の言語に対応していません。"
+            "使うには「言語」で英語・日本語・中国語のいずれかを選んでください。"
+        ),
+        "settings_tinyasr_other_language_note": (
+            "選択中のモデルは {token} で、「言語」と一致していません。"
+            "合わせるには、その言語の TinyASR か別のモデルを選んでください。"
+        ),
         "settings_models_section_title": "モデル",
         "settings_no_models_message": "このアプリ版で利用できる音声モデルがありません。",
         "settings_open_config_button": "設定ファイルを開く",
@@ -883,6 +899,13 @@ ONBOARDING_STRINGS: dict[str, dict[str, str]] = {
         "settings_model_label": "模型",
         "settings_model_preparing_message": "正在准备下载…",
         "settings_model_retry_button": "重试",
+        "settings_tinyasr_unsupported_message": (
+            "TinyASR 不支持当前选择的语言。如需使用，请在“语言”中选择英语、日语或中文。"
+        ),
+        "settings_tinyasr_other_language_note": (
+            "当前选择的模型是 {token}，与“语言”设置不一致。"
+            "如需一致，请选择该语言的 TinyASR 或其他模型。"
+        ),
         "settings_models_section_title": "模型",
         "settings_no_models_message": "此应用版本没有可用的语音模型。",
         "settings_open_config_button": "打开配置文件",

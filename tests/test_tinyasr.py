@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import ctypes
 import gzip
 import json
@@ -10,13 +11,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ptarmigan_flow.config import AppConfig, load_config
+from ptarmigan_flow.config import AppConfig, load_config, write_config
 from ptarmigan_flow.presentation.cli import commands
 from ptarmigan_flow.stt import availability, model_download, tinyasr_artifact
 from ptarmigan_flow.stt.base import SpeechToTextBackend
 from ptarmigan_flow.stt.factory import create_stt_backend, parse_stt_model
 from ptarmigan_flow.stt.model_catalog import (
-    TINYASR_JA_MODEL_TOKEN,
     search_hub_models,
     verified_model_entries,
 )
@@ -134,7 +134,7 @@ def _backend(tmp_path: Path, cdll: FakeCDLL, **kwargs) -> TinyASRSTTBackend:
     )
 
 
-def _config(model: str = TINYASR_JA_MODEL_TOKEN) -> AppConfig:
+def _config(model: str = "tinyasr:ja") -> AppConfig:
     return AppConfig(language="ja", stt={"model": model})
 
 
@@ -172,10 +172,9 @@ def test_backend_satisfies_protocol(tmp_path) -> None:
 
 def test_catalog_and_cli_presets() -> None:
     entries = {entry.token: entry for entry in verified_model_entries()}
-    entry = entries[TINYASR_JA_MODEL_TOKEN]
-    assert entry.backend == "tinyasr"
-    assert "GPL-3.0-or-later" in entry.description
-    assert TINYASR_JA_MODEL_TOKEN in commands._stt_model_presets()
+    for token in ("tinyasr:en", "tinyasr:ja", "tinyasr:zh"):
+        assert entries[token].backend == "tinyasr"
+        assert "GPL-3.0-or-later" in entries[token].description
     with pytest.raises(ValueError, match="TinyASR"):
         search_hub_models("ja", backend="tinyasr")
 
@@ -183,7 +182,8 @@ def test_catalog_and_cli_presets() -> None:
 def test_language_to_model_file() -> None:
     assert resolve_tinyasr_model_file("ja") == "ja.tzf.gz"
     assert resolve_tinyasr_model_file("JA") == "ja.tzf.gz"
-    assert resolve_tinyasr_model_file("en") == "en-es-it-pt.tzf.gz"
+    assert resolve_tinyasr_model_file("en") == "en-ru-uk.tzf.gz"
+    assert resolve_tinyasr_model_file("es") == "en-es-it-pt.tzf.gz"
     assert resolve_tinyasr_model_file("fa") == "fa.tzf.gz"
     assert resolve_tinyasr_model_file("ru") == "en-ru-uk.tzf.gz"
     assert resolve_tinyasr_model_file("uz-Cyrl") == "uz.tzf.gz"
@@ -266,7 +266,7 @@ def test_library_version_mismatch(tmp_path, monkeypatch) -> None:
 @pytest.mark.parametrize("frozen", [False, True])
 def test_every_build_lists_and_accepts_tinyasr(tmp_path, monkeypatch, frozen) -> None:
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
-    assert TINYASR_JA_MODEL_TOKEN in [e.token for e in availability.available_model_entries()]
+    assert "tinyasr:ja" in [e.token for e in availability.available_model_entries()]
     assert _backend(tmp_path, FakeCDLL()).preflight_model() == "tinyasr"
 
 
@@ -643,3 +643,75 @@ def test_uppercase_language_is_normalized(tmp_path) -> None:
     backend.transcribe(np.zeros(1600, dtype=np.float32), 16000)
     assert cdll.languages == [b"ja"]
     assert "language=ja" in backend.backend_summary()
+
+
+def _cli(tmp_path, monkeypatch, command, answers, *, model, language, target=None):
+    path = tmp_path / "config.toml"
+    config = AppConfig()
+    config.stt.model = model
+    config.language = language
+    write_config(path, config)
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(replies))
+    monkeypatch.setattr(commands, "_is_interactive_session", lambda: True)
+    args = argparse.Namespace(
+        config=str(path), config_target=target, hub_search=None, backend=None, limit=20
+    )
+    assert command(args) == 0
+    saved = load_config(path)
+    return saved.stt.model, saved.language
+
+
+@pytest.mark.parametrize(
+    ("model", "language", "answers", "expected"),
+    [
+        ("tinyasr:ja", "ja", ["1"], ("tinyasr:en", "en")),
+        ("tinyasr:ko", "en", [""], ("tinyasr:ko", "en")),  # kept, not rewritten
+        ("tinyasr:ja", "ja", ["4", "en-US"], ("tinyasr:en", "en-US")),
+        ("tinyasr:ja", "ja", ["4", "xx", "3"], ("tinyasr:zh", "zh")),  # no model: asked again
+        ("moonshine:tiny", "ja", ["1"], ("moonshine:tiny", "en")),
+    ],
+)
+def test_cli_language_moves_tinyasr_model(
+    tmp_path, monkeypatch, capsys, model, language, answers, expected
+) -> None:
+    result = _cli(
+        tmp_path,
+        monkeypatch,
+        commands.cmd_config,
+        answers,
+        model=model,
+        language=language,
+        target="language",
+    )
+    assert result == expected
+    out = capsys.readouterr().out
+    assert ("follows the language" in out) is (expected[0] != model)
+    assert ("pflow download-model --model" in out) is (expected[0] != model)
+
+
+@pytest.mark.parametrize(
+    ("model", "language", "shown"),
+    [
+        ("moonshine:tiny", "zh", {"tinyasr:zh"}),
+        ("tinyasr:ja", "en", {"tinyasr:en", "tinyasr:ja"}),
+        ("moonshine:tiny", "ko", set()),
+    ],
+)
+def test_cli_model_list_shows_tinyasr_for_the_language(model, language, shown) -> None:
+    presets = commands._stt_model_presets(language, model)
+    assert {token for token in presets if token.startswith("tinyasr:")} == shown
+
+
+def test_cli_model_list_points_out_custom_mismatch(tmp_path, monkeypatch, capsys) -> None:
+    custom = str(len(commands._stt_model_presets("ja")) + 1)
+    result = _cli(
+        tmp_path,
+        monkeypatch,
+        commands.cmd_list_model,
+        [custom, "tinyasr:ko"],
+        model="moonshine:tiny",
+        language="ja",
+    )
+    assert result == ("tinyasr:ko", "ja")
+    assert "recognizes only 'ko'" in capsys.readouterr().out

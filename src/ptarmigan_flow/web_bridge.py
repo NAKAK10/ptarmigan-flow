@@ -13,6 +13,7 @@ from ptarmigan_flow import app_relaunch, login_item, onboarding_strings, setup_s
 from ptarmigan_flow import onboarding_flow as onboarding_flow_module
 from ptarmigan_flow.app_settings_model import (
     SUPPORTED_HOTKEYS,
+    SUPPORTED_LANGUAGES,
     AppSettingsModel,
     settings_language_error,
 )
@@ -46,7 +47,13 @@ from ptarmigan_flow.permissions import (
     request_microphone_permission,
 )
 from ptarmigan_flow.stt import availability, model_download
-from ptarmigan_flow.stt.model_catalog import CatalogEntry
+from ptarmigan_flow.stt.model_catalog import CatalogEntry, tinyasr_model_entry
+from ptarmigan_flow.stt.model_families import validate_stt_language
+from ptarmigan_flow.stt.tinyasr_artifact import (
+    tinyasr_token_after_language_change,
+    tinyasr_token_for_language,
+    tinyasr_token_language,
+)
 from ptarmigan_flow.transcription_corrections import resolve_dictionary_path
 
 PermissionKind = str
@@ -232,7 +239,7 @@ class WebBridgeDispatcher:
             "permissions": _permission_payload(report),
             "model": str(config.stt.model),
             "settings": _settings_payload(config),
-            "models": self._model_entries_payload(),
+            "models": self._model_entries_payload(config),
             "speech_cpp": self.deps.speech_cpp_status(),
             "dictionary": self._load_dictionary({}),
             "login_enabled": self._login_enabled(use_cache=use_cached_login),
@@ -258,6 +265,11 @@ class WebBridgeDispatcher:
                 "errors": ["language"],
                 "message": error or "Choose English, Japanese or Chinese for onboarding.",
             }
+        if code != config.language.lower():
+            # A TinyASR model recognizes one language, so it moves with the choice.
+            config.stt.model = (
+                tinyasr_token_after_language_change(config.stt.model, code) or config.stt.model
+            )
         config.language = code
         self._write_config(config)
         self.onboarding_flow.choose_language(code)
@@ -342,7 +354,11 @@ class WebBridgeDispatcher:
                 else None
             ),
         )
+        config = self._load_config()
         errors = self._validate_settings(settings)
+        mismatch = _tinyasr_mismatch(settings, config)
+        if mismatch and "language" not in errors:
+            errors.append("language")
         if "recording_start_sound" in payload and not isinstance(
             settings.recording_start_sound, bool
         ):
@@ -357,15 +373,15 @@ class WebBridgeDispatcher:
         errors.extend(_validate_llm_payload(llm_payload))
         if errors:
             result = {"saved": False, "errors": errors}
-            if model.startswith(("haas:", "kanaria:")) and "language" in errors:
-                result["message"] = settings_language_error(model, language)
+            if model.startswith(("haas:", "kanaria:", "tinyasr:")) and "language" in errors:
+                result["message"] = mismatch or settings_language_error(model, language)
             return result
 
-        config = self._load_config()
         config.stt.model = settings.model
         if settings.transcript_mode is not None:
             config.stt.haas.transcript_mode = HaasTranscriptMode(settings.transcript_mode)
-        config.language = settings.language
+        if settings.language != config.language.lower():
+            config.language = settings.language
         config.hotkey.key = settings.hotkey
         config.output.mode = OutputMode(settings.output_mode)
         if settings.recording_start_sound is not None:
@@ -397,14 +413,44 @@ class WebBridgeDispatcher:
         return {"saved": True, "settings": _settings_payload(config)}
 
     def _validate_settings(self, settings: AppSettingsModel) -> list[str]:
-        return settings.validate(
-            available_models={entry.token for entry in self.deps.available_model_entries()}
+        config = self._load_config()
+        errors = settings.validate(
+            available_models={entry.token for entry in self._model_entries(config)}
         )
+        if (
+            "language" in errors
+            and settings.language == config.language.lower()
+            and settings.language not in SUPPORTED_LANGUAGES
+        ):
+            # A language written in config.toml is not offered, but saving other
+            # settings must keep it as long as the model accepts it.
+            try:
+                validate_stt_language(settings.model, settings.language)
+            except ValueError:
+                pass
+            else:
+                errors.remove("language")
+        return errors
+
+    def _model_entries(self, config) -> list[CatalogEntry]:
+        """Catalog models plus the TinyASR models an edited config.toml already uses."""
+        entries = self.deps.available_model_entries()
+        if not any(entry.backend == "tinyasr" for entry in entries):
+            return entries
+        tokens = {entry.token for entry in entries}
+        extra = [tinyasr_token_for_language(config.language)]
+        if tinyasr_token_language(config.stt.model) is not None:
+            extra.append(config.stt.model)
+        return entries + [
+            tinyasr_model_entry(token.partition(":")[2])
+            for token in dict.fromkeys(extra)
+            if token and token not in tokens
+        ]
 
     def _list_models(self, _payload: dict[str, Any]) -> dict[str, Any]:
-        return {"models": self._model_entries_payload()}
+        return {"models": self._model_entries_payload(self._load_config())}
 
-    def _model_entries_payload(self) -> list[dict[str, Any]]:
+    def _model_entries_payload(self, config) -> list[dict[str, Any]]:
         return [
             {
                 "token": entry.token,
@@ -417,7 +463,13 @@ class WebBridgeDispatcher:
                 ),
                 "downloaded": bool(self.deps.is_model_downloaded(entry.token)),
             }
-            for entry in self.deps.available_model_entries()
+            # TinyASR has one model per language; its card follows Language.
+            | (
+                {"language": tinyasr_token_language(entry.token)}
+                if entry.backend == "tinyasr"
+                else {}
+            )
+            for entry in self._model_entries(config)
         ]
 
     def _install_speech_cpp(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -427,7 +479,7 @@ class WebBridgeDispatcher:
 
     def _download_model(self, payload: dict[str, Any]) -> dict[str, Any]:
         token = str(payload.get("model", "")).strip()
-        available_tokens = {entry.token for entry in self.deps.available_model_entries()}
+        available_tokens = {entry.token for entry in self._model_entries(self._load_config())}
         if token not in available_tokens:
             return {"started": False, "errors": ["model"]}
         # An explicit Haas download/retry must verify the digest, even when the
@@ -493,6 +545,19 @@ def _permission_payload(report: PermissionReport) -> dict[str, bool]:
         "accessibility": bool(report.accessibility),
         "input_monitoring": bool(report.input_monitoring),
     }
+
+
+def _tinyasr_mismatch(settings: AppSettingsModel, config) -> str | None:
+    """Reject a new TinyASR model/language mismatch; one already in config.toml is kept."""
+    spoken = tinyasr_token_language(settings.model)
+    if spoken is None or spoken == settings.language.split("-", 1)[0]:
+        return None
+    if (settings.model, settings.language) == (config.stt.model, config.language.lower()):
+        return None
+    return (
+        f"{settings.model} recognizes only {spoken!r}, but Language is {settings.language!r}. "
+        "Choose the TinyASR model for that language, or another model."
+    )
 
 
 def _settings_payload(config) -> dict[str, Any]:

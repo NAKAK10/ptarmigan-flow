@@ -55,7 +55,6 @@ from ptarmigan_flow.process_memory import sample_process_memory
 from ptarmigan_flow.stt import availability, haas_runtime, model_download
 from ptarmigan_flow.stt.factory import parse_stt_model
 from ptarmigan_flow.stt.kanaria_artifact import KANARIA_MODEL_TOKEN
-from ptarmigan_flow.stt.model_catalog import TINYASR_JA_MODEL_TOKEN
 from ptarmigan_flow.stt.model_families import COHERE_NANO_MODEL_TOKEN
 from ptarmigan_flow.transcription_corrections import resolve_dictionary_path
 from ptarmigan_flow.web_bridge import BridgeDependencies, WebBridgeDispatcher
@@ -1334,10 +1333,9 @@ def _run_appkit_app() -> int:
                 self._push_daemon_state()
                 return None
             if not model_download.is_model_downloaded(model_token):
-                if model_token in {
+                if model_token.startswith("tinyasr:") or model_token in {
                     COHERE_NANO_MODEL_TOKEN,
                     KANARIA_MODEL_TOKEN,
-                    TINYASR_JA_MODEL_TOKEN,
                 }:
                     message = self._strings()["selected_model_download_required_message"]
                     self._push_daemon_error(message)
