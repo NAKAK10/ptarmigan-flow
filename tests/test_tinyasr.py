@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import gzip
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -234,10 +235,6 @@ def test_missing_library_raises_setup_guidance(tmp_path) -> None:
     assert "not set up" in message
     assert "tinyasr_artifact setup" in message
     assert "PTARMIGAN_TINYASR_LIB" in message
-    assert (
-        availability.backend_runtime_guidance("tinyasr")
-        == tinyasr_artifact.tinyasr_setup_guidance()
-    )
 
 
 def test_explicit_library_path_is_loaded(tmp_path, monkeypatch) -> None:
@@ -253,7 +250,6 @@ def test_explicit_library_path_is_loaded(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ctypes, "CDLL", fake_cdll)
     TinyASRLibrary.load()
     assert loaded == [str(lib_path)]
-    assert availability.backend_runtime_guidance("tinyasr") is None
 
 
 def test_library_version_mismatch(tmp_path, monkeypatch) -> None:
@@ -267,15 +263,44 @@ def test_library_version_mismatch(tmp_path, monkeypatch) -> None:
     TinyASRLibrary.load()  # custom refs only warn
 
 
-def test_frozen_app_hides_and_refuses_tinyasr(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("frozen", [False, True])
+def test_every_build_lists_and_accepts_tinyasr(tmp_path, monkeypatch, frozen) -> None:
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    assert TINYASR_JA_MODEL_TOKEN in [e.token for e in availability.available_model_entries()]
+    assert _backend(tmp_path, FakeCDLL()).preflight_model() == "tinyasr"
+
+
+def test_frozen_guidance_points_to_the_card(monkeypatch) -> None:
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert availability.is_backend_available("tinyasr") is False
-    with pytest.raises(RuntimeError, match="not bundled"):
-        _backend(tmp_path, FakeCDLL()).preflight_model()
+    for guidance in (
+        tinyasr_artifact.tinyasr_setup_guidance(),
+        tinyasr_artifact.tinyasr_library_repair_guidance(),
+        tinyasr_artifact.tinyasr_model_cache_guidance(),
+    ):
+        assert "press Download on the TinyASR card" in guidance
+        assert "uv run" not in guidance
 
 
-def test_source_install_lists_tinyasr() -> None:
-    assert availability.is_backend_available("tinyasr") is True
+def test_download_builds_library_and_fetches_model(tmp_path, monkeypatch, setup_env) -> None:
+    fetched: list[str] = []
+    monkeypatch.setattr(
+        tinyasr_artifact, "ensure_tinyasr_models", lambda lang, **_: fetched.append(lang)
+    )
+    model_download.download_model("tinyasr:ja", progress_callback=lambda f, m: None)
+    assert setup_env == [tinyasr_artifact.tinyasr_default_library_path()]
+    assert fetched == ["ja"]
+
+
+def test_model_alone_is_not_ready(monkeypatch) -> None:
+    for name in ("ja.tzf", "silero_vad.onnx"):
+        path = tinyasr_models_dir() / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    assert not model_download.is_model_downloaded("tinyasr:ja")
+    lib = tinyasr_artifact.tinyasr_default_library_path()
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"x")
+    assert model_download.is_model_downloaded("tinyasr:ja")
 
 
 def test_fetch_verifies_and_decompresses(tmp_path, monkeypatch) -> None:
@@ -294,6 +319,10 @@ def test_fetch_verifies_and_decompresses(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(tinyasr_artifact, "_download", fake_download)
     assert not model_download.is_model_downloaded("tinyasr:ja")
+    library = tinyasr_artifact.tinyasr_default_library_path()
+    library.parent.mkdir(parents=True)
+    library.write_bytes(b"good")
+    monkeypatch.setattr(ctypes, "CDLL", _fake_cdll_by_content)
 
     progress: list[str] = []
     model_download.download_model("tinyasr:ja", progress_callback=lambda f, m: progress.append(m))
@@ -332,10 +361,75 @@ def test_git_blob_sha1_matches_git(tmp_path) -> None:
     assert git_blob_sha1(path) == "ce013625030ba8dba906f756967f9e9ca394464a"
 
 
-def test_build_requires_toolchain(monkeypatch) -> None:
-    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: None)
-    with pytest.raises(RuntimeError, match="Rust toolchain"):
+def _fake_toolchain(monkeypatch, *, xcode: int = 0, missing: tuple[str, ...] = ()) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(
+        tinyasr_artifact.shutil,
+        "which",
+        lambda tool, path=None: None if tool in missing else f"/usr/bin/{tool}",
+    )
+    monkeypatch.setattr(
+        tinyasr_artifact.subprocess,
+        "run",
+        lambda args, **_: subprocess.CompletedProcess(args, xcode),
+    )
+
+
+@pytest.mark.parametrize(
+    ("xcode", "missing", "expected"),
+    [
+        (0, ("cargo",), ["Rust toolchain", "rustup.rs"]),
+        (0, ("git",), ["git"]),
+        (2, ("cargo",), ["xcode-select --install", "Rust toolchain"]),
+    ],
+)
+def test_build_names_missing_tools(monkeypatch, xcode, missing, expected) -> None:
+    _fake_toolchain(monkeypatch, xcode=xcode, missing=missing)
+    monkeypatch.setattr(
+        tinyasr_artifact, "_run_build_step", lambda *a, **k: pytest.fail("must not build")
+    )
+    with pytest.raises(RuntimeError) as excinfo:
         tinyasr_artifact.build_tinyasr_library(log=lambda _: None)
+    assert all(text in str(excinfo.value) for text in expected)
+
+
+def test_build_path_covers_finder_launch(monkeypatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    path = tinyasr_artifact._build_env()["PATH"].split(":")
+    assert path[:2] == ["/usr/bin", "/bin"]
+    assert str(Path.home() / ".cargo/bin") in path
+    assert "/opt/homebrew/bin" in path
+
+
+def test_build_step_reports_output(tmp_path) -> None:
+    lines: list[str] = []
+    script = "import sys; print('step one'); print('error: boom', file=sys.stderr); sys.exit(3)"
+    with pytest.raises(RuntimeError, match="status 3: .*error: boom"):
+        tinyasr_artifact._run_build_step(
+            [sys.executable, "-u", "-c", script], cwd=tmp_path, env={}, log=lines.append
+        )
+    assert lines == ["step one", "error: boom"]
+
+
+def test_interrupted_fetch_is_not_built(tinyasr_home, monkeypatch) -> None:
+    _fake_toolchain(monkeypatch)
+
+    def fail_checkout(args, *, cwd, env, log):
+        if args[1] == "checkout":
+            (cwd / "Cargo.toml").write_text("[package]\n")
+            raise RuntimeError("network lost")
+
+    monkeypatch.setattr(tinyasr_artifact, "_run_build_step", fail_checkout)
+    with pytest.raises(RuntimeError, match="network lost"):
+        tinyasr_artifact.build_tinyasr_library(log=lambda _: None)
+    assert not (tinyasr_home / "src" / TINYASR_DEFAULT_REF).exists()
+
+
+def test_unusable_build_is_not_left_installed(setup_env, monkeypatch) -> None:
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: FakeCDLL(version=TINYASR_API_VERSION - 1))
+    with pytest.raises(RuntimeError, match="built but is not usable"):
+        tinyasr_artifact.ensure_tinyasr_library(log=lambda _: None)
+    assert tinyasr_artifact.find_tinyasr_library() is None
 
 
 def test_runtime_status_mentions_backend(tmp_path) -> None:
@@ -445,8 +539,8 @@ def test_build_installs_by_replacing_file(tinyasr_home, monkeypatch) -> None:
     destination.parent.mkdir(parents=True)
     destination.write_bytes(b"old")
     old_inode = destination.stat().st_ino
-    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: f"/usr/bin/{tool}")
-    monkeypatch.setattr(tinyasr_artifact.subprocess, "run", lambda *a, **k: None)
+    _fake_toolchain(monkeypatch)
+    monkeypatch.setattr(tinyasr_artifact, "_run_build_step", lambda *a, **k: None)
 
     assert tinyasr_artifact.build_tinyasr_library(log=lambda _: None) == destination
     assert destination.read_bytes() == b"new"
@@ -482,9 +576,9 @@ def test_build_with_dot_ref_deletes_nothing(tinyasr_home, monkeypatch, ref) -> N
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"keep")
     monkeypatch.setenv("PTARMIGAN_TINYASR_REF", ref)
-    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: f"/usr/bin/{tool}")
     runs: list[object] = []
     monkeypatch.setattr(tinyasr_artifact.subprocess, "run", lambda *a, **k: runs.append(a))
+    monkeypatch.setattr(tinyasr_artifact, "_run_build_step", lambda *a, **k: runs.append(a))
 
     with pytest.raises(ValueError, match="PTARMIGAN_TINYASR_REF"):
         tinyasr_artifact.build_tinyasr_library(log=lambda _: None)
@@ -495,7 +589,7 @@ def test_build_with_dot_ref_deletes_nothing(tinyasr_home, monkeypatch, ref) -> N
 def test_dot_ref_setup_fails_cleanly(tinyasr_home, monkeypatch, capsys) -> None:
     monkeypatch.setenv("PTARMIGAN_TINYASR_REF", "..")
     # The ref is rejected before the toolchain check, so the user sees the real cause.
-    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(tinyasr_artifact.shutil, "which", lambda tool, path=None: None)
     assert tinyasr_artifact.find_tinyasr_library() is None
     assert tinyasr_cached_model_paths("ja") is None
     assert tinyasr_artifact._main(["setup"]) == 1

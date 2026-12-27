@@ -2752,7 +2752,12 @@ def _restart_daemon(controller) -> None:
 
 
 @pytest.mark.parametrize(
-    "model_token", [macos_app.COHERE_NANO_MODEL_TOKEN, macos_app.KANARIA_MODEL_TOKEN]
+    "model_token",
+    [
+        macos_app.COHERE_NANO_MODEL_TOKEN,
+        macos_app.KANARIA_MODEL_TOKEN,
+        macos_app.TINYASR_JA_MODEL_TOKEN,
+    ],
 )
 def test_app_start_waits_for_explicit_download(monkeypatch, model_token) -> None:
     controller, _llm_cfg, alerts, _choices = _llm_ask_controller(monkeypatch, "never")
